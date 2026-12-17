@@ -508,6 +508,27 @@ table.rk{width:100%;border-collapse:collapse;font-size:12px}
 .sh-DL .pcb{border-color:var(--DL);box-shadow:inset 0 0 0 1px var(--DL)}
 .sh-C .pcb{border-color:var(--C);box-shadow:inset 0 0 0 1px var(--C)}
 .sh-DL .tdc-shift-lbl,.sh-C .tdc-shift-lbl{border:1px solid currentColor}
+
+.emp-search{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 10px}
+.emp-search .inp{flex:1;min-width:220px;max-width:420px}
+.emp-sum{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text2);flex:1;min-width:200px}
+.emp-sum .av{width:28px;height:28px;border-width:1px}
+.cal-day{position:relative}
+.es{font-size:13px;font-weight:800;text-align:center;border-radius:6px;margin:2px auto 3px;padding:1px 0;width:70%;line-height:1.3}
+.es-P{background:var(--P-bg);color:var(--P)}.es-S{background:var(--S-bg);color:var(--S)}.es-M{background:var(--M-bg);color:var(--M)}
+.es-DL{background:var(--DL-bg);color:var(--DL)}.es-C{background:var(--C-bg);color:var(--C)}.es-L{background:var(--L-bg);color:var(--text3);opacity:.7}
+.emp-mode .dbadges{opacity:.22}.emp-mode:not(.emp-on){opacity:.55}
+.emp-mode.emp-on{box-shadow:0 0 0 1.5px var(--gold2,#c9a84c) inset}
+.sel{min-width:0;padding:7px 10px;cursor:pointer}.sel.active{border-color:var(--toggle-knob);color:var(--text)}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);cursor:pointer}
+.rk th.srt{cursor:pointer;user-select:none}.rk th.srt:hover{color:var(--text)}.rk th.srt.on{color:var(--gold2,#c9a84c)}
+details.diag{margin-top:14px}details.diag summary{cursor:pointer;font-size:11.5px;color:var(--text2);font-weight:600}
+table.dg{width:100%;border-collapse:collapse;font-size:11px}
+.dg th{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--text3);padding:8px 6px;text-align:center;border-bottom:1px solid var(--border2)}
+.dg td{padding:6px;text-align:center;border-bottom:1px solid var(--border);color:var(--text2);font-family:'Space Mono',monospace}
+.dg td:nth-child(1),.dg td:nth-child(2),.dg td:last-child,.dg th:nth-child(1),.dg th:nth-child(2),.dg th:last-child{text-align:left;font-family:'DM Sans',sans-serif}
+.dg tr.dg-warn td{background:rgba(255,200,0,.14);color:var(--text)}
+.mob .emp-search .inp{max-width:none}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -583,6 +604,7 @@ table.rk{width:100%;border-collapse:collapse;font-size:12px}
     </div>
   </div>
 
+  <div class="emp-search"><span>🔎</span><input class="inp" id="emp-q" list="emp-list" autocomplete="off" placeholder="Cari pegawai untuk menyorot jadwalnya di kalender…" oninput="empSearch(this.value)"><datalist id="emp-list"></datalist><button class="xbtn" id="emp-clear" onclick="empClear()" style="display:none">✕ Hapus</button><div id="emp-sum" class="emp-sum"></div></div>
   <div class="cal-label" id="cal-label">Kalender — klik tanggal untuk detail petugas</div>
   <div class="cal-grid" id="cal"></div>
 
@@ -606,8 +628,13 @@ table.rk{width:100%;border-collapse:collapse;font-size:12px}
 
   <section class="view" id="view-admin">
     <div class="tools"><div class="tabs" id="ad-tabs"></div><span class="sp"></span><button class="xbtn" onclick="exportXLSX()">⬇ Excel</button><button class="xbtn" onclick="exportPDF()">⬇ PDF</button></div>
+    <div class="tools" id="ad-filters"><input class="inp" id="ad-q" placeholder="Cari nama / jabatan / NIP…" oninput="adQ=this.value;renderAdmin()">
+      <select class="inp sel" onchange="adStatus=this.value;renderAdmin()"><option value="all">Semua status</option><option value="PNS">PNS</option><option value="PPPK">PPPK</option></select>
+      <label class="chk"><input type="checkbox" onchange="adKatim=this.checked;renderAdmin()"> Katim saja</label>
+      <span class="note" style="margin:0">Klik judul kolom untuk mengurutkan.</span></div>
     <div class="kpis" id="ad-kpis"></div>
     <div class="tbl-wrap"><table class="rk" id="ad-table"></table></div>
+    <div id="ad-diag"></div>
     <div class="note">Klik baris pegawai untuk melihat rincian per bulan. <b>Hari kerja</b> = P + S + M + DL (Libur &amp; Cuti tidak dihitung). Bulan yang belum ada jadwalnya ditandai “—” dan otomatis terhitung begitu jadwal bulan itu diunggah.</div>
   </section>
 
@@ -1114,9 +1141,11 @@ function renderCal(){
     const sh=getShifts(viewYear,viewMonth,d);
     const isH=!!hols[d];
     const el=document.createElement('div');
-    el.className='cal-day'+(dow===0?' is-sun':'')+(dow===6?' is-sat':'')+(d===todayD?' today-hl':'')+(isH?' holiday':'');
+    const ev=(focusEmp&&sch.data[focusEmp])?sch.data[focusEmp][d]:null;
+    el.className=(focusEmp?'emp-mode'+(ev&&ev!=='L'?' emp-on':'')+' ':'')+'cal-day'+(dow===0?' is-sun':'')+(dow===6?' is-sat':'')+(d===todayD?' today-hl':'')+(isH?' holiday':'');
     let html=`<div class="dnum">${d}</div>`;
     if(isH) html+=`<div class="hol-dot"></div>`;
+    if(focusEmp&&ev) html+=`<div class="es es-${ev}">${ev}</div>`;
     html+=`<div class="dbadges">`;
     if(sh&&sh.P.length) html+=`<span class="db db-P">P:${sh.P.length}</span>`;
     if(sh&&sh.S.length) html+=`<span class="db db-S">S:${sh.S.length}</span>`;
@@ -1293,6 +1322,14 @@ async function fetchSheetCSV(tabName){
 
 /* Parse 1 sheet bulan sesuai template asli (baris "No/Nama" sebagai header,
    baris data = kolom A angka + kolom B nama, kolom C dst = tanggal 1..n) */
+const KNOWN_CODES=['P','S','M','L','DL','C'];
+/* Samakan penulisan kode: buang spasi/karakter tak terlihat/titik, dan kenali kata lengkap */
+function normShift(x){
+  let t=(x||'').toString().normalize('NFKC').toUpperCase().replace(/[\s\u200B-\u200D\uFEFF.\-_\/]/g,'');
+  if(!t) return null;
+  const alias={PAGI:'P',SIANG:'S',MALAM:'M',LIBUR:'L',CUTI:'C',DINASLUAR:'DL',DINAS:'DL',DLK:'DL'};
+  return alias[t]||t;
+}
 function parseMonthCSV(rows, ndays){
   // Cari baris header: kolom A = "No", kolom B = "Nama" (fleksibel spasi/kapital/titik)
   const norm=s=>(s||'').toString().trim().toLowerCase().replace(/[.\s]+$/,'');
@@ -1305,7 +1342,7 @@ function parseMonthCSV(rows, ndays){
   // Catatan: ndays TIDAK dibaca dari angka tanggal di baris header (format sel tanggal
   // di Sheets bisa macam-macam sehingga sulit ditebak) — dihitung langsung dari kalender
   // sesuai bulan (key), lalu kolom C dst dibaca sejumlah itu.
-  const data={};
+  const data={}, unknown={};
   for(let r=headerRowIdx+1;r<rows.length;r++){
     const row=rows[r];
     const no=(row[0]||'').trim();
@@ -1313,13 +1350,14 @@ function parseMonthCSV(rows, ndays){
     if(!name || !/^\d+$/.test(no)) continue; // lewati baris "HARI", nama hari, baris kosong, footer, dll
     const arr=[,]; // index 0 sengaja kosong
     for(let d=1; d<=ndays; d++){
-      const raw=(row[1+d]||'').trim().toUpperCase();
-      arr[d]=raw?raw:null;
+      const rawTxt=(row[1+d]||'').trim(), t=normShift(rawTxt);
+      arr[d]=t;
+      if(t && !KNOWN_CODES.includes(t)) unknown[rawTxt]=(unknown[rawTxt]||0)+1;
     }
     data[name]=arr;
   }
   if(!Object.keys(data).length) throw new Error('tidak ada baris pegawai yang valid ditemukan (kolom "No" harus angka & kolom "Nama" harus terisi)');
-  return { ndays, data };
+  return { ndays, data, unknown };
 }
 
 async function loadSheetMonth(key, tabName){
@@ -1329,9 +1367,10 @@ async function loadSheetMonth(key, tabName){
   try{
     const csv=await fetchSheetCSV(tabName);
     const rows=csvToRows(csv);
-    const {data}=parseMonthCSV(rows, ndays);
+    const {data,unknown}=parseMonthCSV(rows, ndays);
     const firstDow=new Date(y,m-1,1).getDay();
-    ALL_SCH[key]={ndays,firstDow,data};
+    ALL_SCH[key]={ndays,firstDow,data,src:'sheet',tab:tabName,unknown};
+    if(Object.keys(unknown).length) console.warn('⚠️ Kode shift tidak dikenali di',key,unknown);
     if(!AVAIL.includes(key)) AVAIL.push(key);
     sortAvail();
     console.log(`✅ Jadwal ${key} dimuat dari Google Sheets (tab: ${tabName}) — ${Object.keys(data).length} pegawai`);
@@ -1494,6 +1533,7 @@ function renderStaff(){
 }
 /* --- Administrasi: rekap TW & tahunan --- */
 let adYear=2026, adMode='tw'+(Math.floor(new Date().getMonth()/3)+1), adOpen=new Set();
+let adSort={key:null,dir:1}, adQ='', adStatus='all', adKatim=false;
 function monthStats(n,y,m){
   const s=ALL_SCH[getKey(y,m)]; if(!s||!s.data[n]) return null;
   const c={P:0,S:0,M:0,DL:0,C:0,L:0};
@@ -1501,39 +1541,78 @@ function monthStats(n,y,m){
   c.HK=WORK_CODES.reduce((a,k)=>a+c[k],0); return c;
 }
 function sumStats(list){const t={P:0,S:0,M:0,DL:0,C:0,L:0,HK:0};list.forEach(c=>{if(c)for(const k in t)t[k]+=c[k];});return t;}
-function adSet(m){adMode=m;renderAdmin();}
-function adToggle(i){adOpen.has(i)?adOpen.delete(i):adOpen.add(i);renderAdmin();}
+function adSet(m){if(!m)return;adMode=m;renderAdmin();}
+function adToggle(n){adOpen.has(n)?adOpen.delete(n):adOpen.add(n);renderAdmin();}
+function adSortBy(k){
+  const d0=k==='name'?1:-1;
+  if(adSort.key!==k) adSort={key:k,dir:d0};
+  else if(adSort.dir===d0) adSort={key:k,dir:-d0};
+  else adSort={key:null,dir:1};
+  renderAdmin();
+}
+function adMonths(){
+  if(adMode==='year') return [1,2,3,4,5,6,7,8,9,10,11,12];
+  if(adMode[0]==='m') return [+adMode.slice(1)];
+  const q=+adMode.slice(2); return [0,1,2].map(i=>(q-1)*3+1+i);
+}
+function adData(){
+  const months=adMonths(), all=[];
+  months.forEach(m=>{const s=ALL_SCH[getKey(adYear,m)];if(s)Object.keys(s.data).forEach(n=>{if(!EXCLUDE_EMP.has(n)&&!all.includes(n))all.push(n);});});
+  const q=adQ.trim().toLowerCase();
+  const names=all.filter(n=>{const i=empInfo(n);
+    if(q&&!(n+' '+i.jabatan+' '+i.nip+' '+i.katim).toLowerCase().includes(q)) return false;
+    if(adStatus!=='all'&&i.status!==adStatus) return false;
+    if(adKatim&&!i.katim) return false; return true;});
+  const rows=names.map(n=>{const ms=months.map(m=>monthStats(n,adYear,m));return {n,ms,t:sumStats(ms)};});
+  if(adSort.key){
+    const k=adSort.key, dir=adSort.dir;
+    const val=r=>k==='name'?r.n.toLowerCase():/^m\d+$/.test(k)?(r.ms[+k.slice(1)]?r.ms[+k.slice(1)].HK:-1):r.t[k];
+    rows.sort((a,b)=>{const x=val(a),y=val(b);return (x<y?-1:x>y?1:0)*dir;});
+  }
+  const label=adMode==='year'?'Tahun '+adYear:adMode[0]==='m'?'Bulan '+MONTHS_ID[months[0]]+' '+adYear:'Triwulan '+adMode.slice(2)+' '+adYear+' ('+MONTHS_ID[months[0]]+' - '+MONTHS_ID[months[2]]+')';
+  return {months,names,rows,label,tot:sumStats(rows.map(r=>r.t))};
+}
+function diagHTML(){
+  const keys=Object.keys(ALL_SCH).sort((a,b)=>{const[x,y]=a.split('-').map(Number),[p,q]=b.split('-').map(Number);return x-p||y-q;});
+  const body=keys.map(k=>{
+    const sc=ALL_SCH[k], c={P:0,S:0,M:0,L:0,DL:0,C:0}; let other=0,empty=0;
+    Object.values(sc.data).forEach(a=>{for(let d=1;d<=sc.ndays;d++){const v=a[d];if(!v)empty++;else if(v in c)c[v]++;else other++;}});
+    const [y,m]=k.split('-').map(Number);
+    const unk=Object.entries(sc.unknown||{}).map(([v,n])=>`“${v}” [kode: ${[...v].map(ch=>ch.codePointAt(0).toString(16)).join(' ')}] ×${n}`).join('; ');
+    return `<tr${other?' class="dg-warn"':''}><td>${MONTHS_ID[m]} ${y}</td><td>${sc.src==='sheet'?'Spreadsheet · tab “'+sc.tab+'”':'Data cadangan (kode)'}</td><td>${Object.keys(sc.data).length}</td><td>${c.P}</td><td>${c.S}</td><td>${c.M}</td><td>${c.DL}</td><td>${c.C}</td><td>${c.L}</td><td>${empty}</td><td>${unk||'—'}</td></tr>`;
+  }).join('');
+  return `<details class="diag"><summary>Diagnostik sumber data jadwal</summary><div class="note" style="margin:6px 0">Menunjukkan dari mana tiap bulan dibaca dan berapa sel tiap kode. Sel berisi teks di luar P/S/M/L/DL/C ditandai kuning supaya mudah dicari.</div><div class="tbl-wrap"><table class="dg"><thead><tr><th>Bulan</th><th>Sumber</th><th>Pegawai</th><th>P</th><th>S</th><th>M</th><th>DL</th><th>C</th><th>L</th><th>Kosong</th><th>Tidak dikenali</th></tr></thead><tbody>${body}</tbody></table></div></details>`;
+}
 function renderAdmin(){
   const tabs=[['tw1','TW 1'],['tw2','TW 2'],['tw3','TW 3'],['tw4','TW 4'],['year','Tahunan']];
-  document.getElementById('ad-tabs').innerHTML=tabs.map(([k,l])=>`<button class="tab${adMode===k?' active':''}" onclick="adSet('${k}')">${l}</button>`).join('');
-  const months=adMode==='year'?[1,2,3,4,5,6,7,8,9,10,11,12]:[0,1,2].map(i=>(+adMode.slice(2)-1)*3+1+i);
-  const names=[];months.forEach(m=>{const s=ALL_SCH[getKey(adYear,m)];if(s)Object.keys(s.data).forEach(n=>{if(!EXCLUDE_EMP.has(n)&&!names.includes(n))names.push(n);});});
+  document.getElementById('ad-tabs').innerHTML=tabs.map(([k,l])=>`<button class="tab${adMode===k?' active':''}" onclick="adSet('${k}')">${l}</button>`).join('')+
+    `<select class="inp sel${adMode[0]==='m'?' active':''}" onchange="adSet(this.value)"><option value="">Per bulan…</option>${MONTHS_ID.map((n,i)=>i?`<option value="m${i}"${adMode==='m'+i?' selected':''}>${n}</option>`:'').join('')}</select>`;
+  const {months,names,rows,label}=adData();
   const have=months.filter(m=>ALL_SCH[getKey(adYear,m)]);
-  const rows=names.map(n=>{const ms=months.map(m=>monthStats(n,adYear,m));return {n,ms,t:sumStats(ms)};});
-  const tot=sumStats(rows.map(r=>r.t));
   const hks=rows.map(r=>r.t.HK);
   const avgHK=hks.length?(hks.reduce((a,b)=>a+b,0)/hks.length).toFixed(1).replace('.0',''):'—';
   const rangeHK=hks.length?('terendah '+Math.min(...hks)+' · tertinggi '+Math.max(...hks)):'';
-  const label=adMode==='year'?'Tahun '+adYear:'Triwulan '+adMode.slice(2)+' · '+MONTHS_ID[months[0]]+' – '+MONTHS_ID[months[2]]+' '+adYear;
   document.getElementById('ad-kpis').innerHTML=`<div class="kpi" style="grid-column:span 2"><small>Periode</small><b style="font-size:13px;line-height:1.6">${label}</b></div>
-    <div class="kpi"><small>Pegawai</small><b>${names.length}</b></div><div class="kpi"><small>Bulan berdata</small><b>${have.length}/${months.length}</b></div>
+    <div class="kpi"><small>Pegawai ditampilkan</small><b>${rows.length}</b></div><div class="kpi"><small>Bulan berdata</small><b>${have.length}/${months.length}</b></div>
     <div class="kpi"><small>Rata-rata hari kerja / pegawai</small><b>${avgHK}</b><small style="text-transform:none;letter-spacing:0;color:var(--text3)">${rangeHK}</small></div>`;
-  const mh=months.map(m=>`<th${ALL_SCH[getKey(adYear,m)]?'':' class="muted"'}>${MONTHS_ID[m].slice(0,3)}</th>`).join('');
-  let h=`<thead><tr><th>Pegawai</th>${mh}<th>Total HK</th><th>P</th><th>S</th><th>M</th><th>DL</th><th>C</th><th>L</th></tr></thead><tbody>`;
+  const th=(lbl,k,cls)=>`<th class="srt${adSort.key===k?' on':''}${cls||''}" onclick="adSortBy('${k}')">${lbl}${adSort.key===k?(adSort.dir===1?' ▲':' ▼'):''}</th>`;
+  const mh=months.map((m,j)=>th(MONTHS_ID[m].slice(0,3),'m'+j,ALL_SCH[getKey(adYear,m)]?'':' muted')).join('');
+  let h=`<thead><tr>${th('Pegawai','name')}${mh}${th('Total HK','HK')}${th('P','P')}${th('S','S')}${th('M','M')}${th('DL','DL')}${th('C','C')}${th('L','L')}</tr></thead><tbody>`;
+  if(!rows.length) h+=`<tr><td colspan="${months.length+8}" class="muted" style="text-align:center;padding:18px">Tidak ada pegawai yang cocok dengan filter.</td></tr>`;
   rows.forEach((r,i)=>{
-    h+=`<tr class="row" onclick="adToggle(${i})"><td><div class="nm">${avatar(r.n)}${r.n}<button class="pbtn" title="Cetak rekap ${r.n}" onclick="event.stopPropagation();exportPegawaiPDF(${i})">⬇ PDF</button></div></td>`+
+    h+=`<tr class="row" data-n="${r.n}" onclick="adToggle(this.dataset.n)"><td><div class="nm">${avatar(r.n)}${r.n}<button class="pbtn" title="Cetak rekap ${r.n}" onclick="event.stopPropagation();exportPegawaiPDF(${i})">⬇ PDF</button></div></td>`+
       r.ms.map(c=>`<td class="${c?'':'muted'}">${c?c.HK:'—'}</td>`).join('')+
       `<td class="hk">${r.t.HK}</td><td class="c-P">${r.t.P}</td><td class="c-S">${r.t.S}</td><td class="c-M">${r.t.M}</td><td class="c-DL">${r.t.DL}</td><td class="c-C">${r.t.C}</td><td>${r.t.L}</td></tr>`;
-    if(adOpen.has(i)){
+    if(adOpen.has(r.n)){
       h+=`<tr class="det"><td colspan="${months.length+8}"><table class="sub"><tr><th>Bulan</th><th>Hari Kerja</th><th>P</th><th>S</th><th>M</th><th>DL</th><th>C</th><th>L</th></tr>`+
         months.map((m,j)=>{const c=r.ms[j];return c?`<tr><td>${MONTHS_ID[m]}</td><td class="hk">${c.HK}</td><td class="c-P">${c.P}</td><td class="c-S">${c.S}</td><td class="c-M">${c.M}</td><td class="c-DL">${c.DL}</td><td class="c-C">${c.C}</td><td>${c.L}</td></tr>`:`<tr class="muted"><td>${MONTHS_ID[m]}</td><td colspan="7" class="muted">belum ada data</td></tr>`;}).join('')+
         `<tr><td><b>Total</b></td><td class="hk">${r.t.HK}</td><td>${r.t.P}</td><td>${r.t.S}</td><td>${r.t.M}</td><td>${r.t.DL}</td><td>${r.t.C}</td><td>${r.t.L}</td></tr></table><div style="text-align:center;margin-top:10px"><button class="xbtn" onclick="event.stopPropagation();exportPegawaiPDF(${i})">⬇ Cetak PDF ${r.n}</button></div></td></tr>`;
     }
   });
-  h+=`</tbody><tfoot><tr><td>TOTAL SEMUA PEGAWAI</td>${months.map(m=>`<td>${sumStats(names.map(n=>monthStats(n,adYear,m))).HK||'—'}</td>`).join('')}<td>${tot.HK}</td><td>${tot.P}</td><td>${tot.S}</td><td>${tot.M}</td><td>${tot.DL}</td><td>${tot.C}</td><td>${tot.L}</td></tr></tfoot>`;
+  h+='</tbody>';
   document.getElementById('ad-table').innerHTML=h;
+  document.getElementById('ad-diag').innerHTML=diagHTML();
 }
-
 
 /* ===== Deteksi HP (termasuk "Situs desktop" di browser HP) ===== */
 function applyMobile(){
@@ -1580,13 +1659,6 @@ setInterval(pingSheet,60000);
 setInterval(async()=>{ if(await pingSheet()){ await loadAllSheets(); renderAll(); } },300000);
 
 /* ===================== EKSPOR REKAP ===================== */
-function adData(){
-  const months=adMode==='year'?[1,2,3,4,5,6,7,8,9,10,11,12]:[0,1,2].map(i=>(+adMode.slice(2)-1)*3+1+i);
-  const names=[]; months.forEach(m=>{const s=ALL_SCH[getKey(adYear,m)];if(s)Object.keys(s.data).forEach(n=>{if(!EXCLUDE_EMP.has(n)&&!names.includes(n))names.push(n);});});
-  const rows=names.map(n=>{const ms=months.map(m=>monthStats(n,adYear,m));return {n,ms,t:sumStats(ms)};});
-  const label=adMode==='year'?'Tahun '+adYear:'Triwulan '+adMode.slice(2)+' '+adYear+' ('+MONTHS_ID[months[0]]+' - '+MONTHS_ID[months[2]]+')';
-  return {months,names,rows,label,tot:sumStats(rows.map(r=>r.t))};
-}
 
 /* ===== Cetak rekap per pegawai (PDF) ===== */
 function loadPhoto(n){
@@ -1637,7 +1709,6 @@ function exportXLSX(){
   const head=['No','Nama','NIP','Jabatan','Status'].concat(months.map(m=>'HK '+MONTHS_ID[m])).concat(['Total Hari Kerja','P','S','M','DL','C','L']);
   const aoa=[['Rekap Dinas — TVRI Sumatera Selatan (Transmisi & Multipleksing)'],[label],['Hari kerja = P + S + M + DL'],[],head];
   rows.forEach((r,i)=>{const e=empInfo(r.n);aoa.push([i+1,r.n,e.nip,e.jabatan,e.status].concat(r.ms.map(c=>c?c.HK:'')).concat([r.t.HK,r.t.P,r.t.S,r.t.M,r.t.DL,r.t.C,r.t.L]));});
-  aoa.push(['','TOTAL','','',''].concat(months.map((m,j)=>{const v=sumStats(rows.map(r=>r.ms[j])).HK;return v||'';})).concat([tot.HK,tot.P,tot.S,tot.M,tot.DL,tot.C,tot.L]));
   const ws=XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols']=[{wch:4},{wch:24},{wch:20},{wch:32},{wch:8}].concat(months.map(()=>({wch:11}))).concat(Array(7).fill({wch:9}));
   ws['!cols'][4+months.length+1]={wch:16};
@@ -1659,8 +1730,7 @@ function exportPDF(){
   doc.setFontSize(8); doc.text('Hari kerja = P + S + M + DL. Dicetak: '+new Date().toLocaleString('id-ID'),14,25);
   const head=[['No','Nama','Jabatan'].concat(months.map(m=>MONTHS_ID[m].slice(0,3))).concat(['Total HK','P','S','M','DL','C','L'])];
   const body=rows.map((r,i)=>[i+1,r.n,empInfo(r.n).jabatan].concat(r.ms.map(c=>c?c.HK:'-')).concat([r.t.HK,r.t.P,r.t.S,r.t.M,r.t.DL,r.t.C,r.t.L]));
-  const foot=[['','TOTAL',''].concat(months.map((m,j)=>sumStats(rows.map(r=>r.ms[j])).HK||'-')).concat([tot.HK,tot.P,tot.S,tot.M,tot.DL,tot.C,tot.L])];
-  doc.autoTable({head,body,foot,startY:29,theme:'grid',styles:{fontSize:7.5,cellPadding:1.6,halign:'center'},
+  doc.autoTable({head,body,startY:29,theme:'grid',styles:{fontSize:7.5,cellPadding:1.6,halign:'center'},
     headStyles:{fillColor:[40,44,110]},footStyles:{fillColor:[230,232,245],textColor:20,fontStyle:'bold'},
     columnStyles:{1:{halign:'left',cellWidth:38},2:{halign:'left',cellWidth:48}}});
   doc.save('rekap-dinas-'+(adMode==='year'?'tahunan':adMode)+'-'+adYear+'.pdf');
@@ -1691,6 +1761,27 @@ function renderBirthday(){
 }
 setInterval(renderBirthday,60000);
 
+
+/* ===== Pencarian pegawai di Beranda ===== */
+let focusEmp='', _empListKey='';
+function fillEmpList(){
+  const r=roster(), k=r.join('|'); if(k===_empListKey) return; _empListKey=k;
+  const dl=document.getElementById('emp-list'); if(dl) dl.innerHTML=r.map(n=>`<option value="${n}">`).join('');
+}
+function empSearch(v){
+  const q=v.trim().toLowerCase(), r=roster(); let hit='';
+  if(q){ hit=r.find(n=>n.toLowerCase()===q)||''; if(!hit){const m=r.filter(n=>n.toLowerCase().includes(q)); if(m.length===1) hit=m[0];} }
+  focusEmp=hit; renderCal(); renderEmpSum();
+}
+function empClear(){ document.getElementById('emp-q').value=''; focusEmp=''; renderCal(); renderEmpSum(); }
+function renderEmpSum(){
+  const el=document.getElementById('emp-sum'), btn=document.getElementById('emp-clear'); if(!el) return;
+  if(!focusEmp){ el.innerHTML=''; btn.style.display='none'; return; }
+  btn.style.display='';
+  const c=monthStats(focusEmp,viewYear,viewMonth);
+  el.innerHTML=avatar(focusEmp,28)+`<span><b>${focusEmp}</b> · ${MONTHS_ID[viewMonth]} ${viewYear}: `+(c?`hari kerja <b>${c.HK}</b> · P ${c.P} · S ${c.S} · M ${c.M} · DL ${c.DL} · C ${c.C} · L ${c.L}`:'tidak ada di jadwal bulan ini')+`</span>`;
+}
+
 let curView='home';
 const VIEW_TITLE={home:'Jadwal Dinas Operasional',staff:'Data Pegawai',admin:'Administrasi &amp; Rekap Dinas'};
 function setView(v){
@@ -1701,7 +1792,7 @@ function setView(v){
   renderAll(); window.scrollTo(0,0);
 }
 function renderAll(){
-  renderToday(); renderCal(); renderPdfButton(); renderBirthday();
+  renderToday(); renderCal(); renderPdfButton(); renderBirthday(); fillEmpList(); renderEmpSum();
   if(curView==='staff') renderStaff();
   if(curView==='admin') renderAdmin();
   if(curView==='staff') document.getElementById('hdr-sub').textContent=roster().length+' pegawai terdaftar';

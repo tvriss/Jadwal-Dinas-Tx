@@ -1484,9 +1484,9 @@ const EMP_INFO = {
   "M. Bagoes Irwandi": {nip:"199910062025041003", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
   "Dewantara": {nip:"199903142025041001", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
   "Rendi Dwi Yulian": {nip:"199507062025041001", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
-  "Widia Salsabila": {nip:"200105252025042005", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
+  "Widia Salsabila": {ext:"jpeg", nip:"200105252025042005", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
   "Shafiyah Fabiaty": {nip:"200307012025042002", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
-  "Ummu Aiman Zakia K": {nip:"200003132025042004", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
+  "Ummu Aiman Zakia K": {ext:"jpeg", nip:"200003132025042004", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
   "Annisa Aziziyah": {nip:"200307172025042001", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
   "Winda Andea Utami": {nip:"199811282025042003", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
   "Nadia Wahyu R": {nip:"200510232025042001", status:"PNS", jabatan:"Asisten Teknisi Siaran Pemula", katim:""},
@@ -1499,7 +1499,7 @@ const FOTO_DIR = "asset/foto/";
 const WORK_CODES = ['P','S','M','DL']; // kode yang dihitung sebagai hari kerja
 const SIL = "data:image/svg+xml;utf8,"+encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='#2a2e5a'/><circle cx='50' cy='38' r='18' fill='#7d86c8'/><path d='M14 100c0-24 16-38 36-38s36 14 36 38z' fill='#7d86c8'/></svg>");
 function slug(n){return n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');}
-function empInfo(n){return Object.assign({nip:'',status:'',jabatan:'',katim:''},EMP_INFO[n]||{});}
+function empInfo(n){return Object.assign({nip:'',status:'',jabatan:'',katim:'',ext:'jpg'},EMP_INFO[n]||{});}
 const EXTS=['jpg','png','webp','jpeg'];
 function imgNext(el){const i=+el.dataset.i+1;if(i<EXTS.length){el.dataset.i=i;el.src=FOTO_DIR+el.dataset.s+'.'+EXTS[i];}else{el.onerror=null;el.src=SIL;}}
 // pos (opsional di EMP_INFO) = titik fokus potongan foto, mis. pos:"50% 10%" (x y). Default 50% 18% (condong ke wajah)
@@ -1507,8 +1507,11 @@ function avatar(n,size){
   const i=empInfo(n),sl=slug(n),st=[];
   if(size) st.push(`width:${size}px;height:${size}px`);
   st.push(`object-position:${i.pos||'50% 18%'}`);
-  const src=i.foto||FOTO_DIR+sl+'.jpg';
-  return `<img class="av" style="${st.join(';')}" data-s="${sl}" data-i="${i.foto?99:0}" src="${src}" alt="${n}" loading="lazy" decoding="async" onerror="imgNext(this)">`;
+  // pegawai yang tidak terdaftar di EMP_INFO (mis. sudah pindah) tidak diminta fotonya -> tidak ada error 404
+  if(!EMP_INFO[n]) return `<img class="av" style="${st.join(';')}" src="${SIL}" alt="${n}">`;
+  const ext=EXTS.includes(i.ext)?i.ext:'jpg';       // ext: ekstensi file foto, diisi di EMP_INFO bila bukan jpg
+  const src=i.foto||FOTO_DIR+sl+'.'+ext;
+  return `<img class="av" style="${st.join(';')}" data-s="${sl}" data-i="${i.foto?99:EXTS.indexOf(ext)}" src="${src}" alt="${n}" loading="lazy" decoding="async" onerror="imgNext(this)">`;
 }
 function nipFmt(x){return x?x.replace(/(\d{8})(\d{6})(\d)(\d{3})/,'$1 $2 $3 $4'):'';}
 function personCard(n,big){
@@ -1663,7 +1666,8 @@ setInterval(async()=>{ if(await pingSheet()){ await loadAllSheets(); renderAll()
 /* ===== Cetak rekap per pegawai (PDF) ===== */
 function loadPhoto(n){
   return new Promise(res=>{
-    const i=empInfo(n),urls=i.foto?[i.foto]:EXTS.map(e=>FOTO_DIR+slug(n)+'.'+e);let k=0;const im=new Image();
+    if(!EMP_INFO[n]) return res(null);
+    const i=empInfo(n),urls=i.foto?[i.foto]:[i.ext].concat(EXTS.filter(e=>e!==i.ext)).map(e=>FOTO_DIR+slug(n)+'.'+e);let k=0;const im=new Image();
     const next=()=>{if(k>=urls.length)return res(null);im.src=urls[k++];};
     im.onload=()=>{try{const c=document.createElement('canvas');c.width=240;c.height=320;const x=c.getContext('2d');
       const r=Math.max(240/im.width,320/im.height),sw=240/r,sh=320/r;

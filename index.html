@@ -2183,7 +2183,7 @@ function renderGen(){
     `<div class="tools"><select class="inp sel" onchange="gen.y=+this.value">${ys.map(y=>`<option${y===gen.y?' selected':''}>${y}</option>`).join('')}</select>
     <select class="inp sel" onchange="gen.m=+this.value">${MONTHS_ID.map((n,i)=>i?`<option value="${i}"${i===gen.m?' selected':''}>${n}</option>`:'').join('')}</select>
     <input class="inp" style="min-width:0;width:130px" placeholder="Seed (kosong = acak)" value="${gen.seed}" onchange="gen.seed=this.value">
-    <button class="xbtn gen-go" onclick="onclick="genRun()"" ${gen.busy?'disabled':''}>⚙ Generate</button>${gen.busy?'<span class="note" style="margin:0">Memproses…</span>':''}</div>`+genResultHTML();
+    <button class="xbtn gen-go" onclick="genRun()" ${gen.busy?'disabled':''}>⚙ Generate</button>${gen.busy?'<span class="note" style="margin:0">Memproses…</span>':''}</div>`+genResultHTML();
 }
 /* ---- Unduh Excel dari pratinjau (ExcelJS, tata letak sama dengan tab spreadsheet) ---- */
 function genColL(n){let s='';while(n>0){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26);}return s;}

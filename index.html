@@ -1416,6 +1416,17 @@ function parseMonthCSV(rows, ndays){
       for(let d=2; d<=ndays; d++){ const v=(row[1+d]||'').trim(); if(v && studioRole(v)!==peran){murni=false;break;} }
       if(murni){ const a2=[,]; for(let d=1; d<=ndays; d++) a2[d]='ST'; data[name]=a2; roles[name]=peran; continue; }
     }
+    const peran2=studioRole((row[3]||'').trim());
+    if(peran2){
+      let murni2=true;
+      for(let d=3; d<=ndays; d++){ const v=(row[1+d]||'').trim(); if(v && studioRole(v)!==peran2){murni2=false;break;} }
+      if(murni2){
+        const a2=[,], r1=(row[2]||'').trim(), d1=normShift(r1);
+        a2[1]=d1; if(d1 && !KNOWN_CODES.includes(d1)) unknown[r1]=(unknown[r1]||0)+1;
+        for(let d=2; d<=ndays; d++) a2[d]='ST';
+        data[name]=a2; roles[name]=peran2; continue;
+      }
+    }
     const arr=[,]; // index 0 sengaja kosong
     for(let d=1; d<=ndays; d++){
       const rawTxt=(row[1+d]||'').trim(), t=normShift(rawTxt);
@@ -1543,9 +1554,9 @@ document.getElementById('pdf-modal-ov').addEventListener('click',e=>{if(e.target
 // Isi data pegawai di sini. status: "PNS" / "PPPK". katim: jabatan tambahan (opsional).
 // Contoh: "Sutio": {status:"PNS", jabatan:"Teknisi Siaran", katim:"Ketua Tim Transmisi"},
 const EMP_INFO = {
-  "Sutio": {nip:"196906011998031011", status:"PNS", jabatan:"Penata Layanan Operasional", katim:""},
   "Abdur Rahman": {nip:"199608092020121004", status:"PNS", jabatan:"Teknisi Siaran Ahli Pertama", katim:"Katim Perencana, Pengendali, dan Pengembangan Teknik"},
   "Agil Yurendi": {nip:"199506092020121003", status:"PNS", jabatan:"Asisten Teknisi Siaran Terampil", katim:"Katim Transmisi & Multiplexing"},
+  "Sutio": {nip:"196906011998031011", status:"PNS", jabatan:"Penata Layanan Operasional", katim:""},
   "Saleh Alkabiir": {nip:"199308152025211022", status:"PPPK", jabatan:"Pengelola Layanan Operasional", katim:""},
   "Ali Usman": {nip:"196904012014091001", status:"PNS", jabatan:"Pengelola Layanan Operasional", katim:""},
   "M. Febriansyah": {nip:"200002152025211004", status:"PPPK", jabatan:"Pengelola Layanan Operasional", katim:""},
@@ -1592,8 +1603,16 @@ function personCard(n,big,role){
   if(!big) return `<div class="pc">${avatar(n)}<span>${n}</span>${role?`<em class="role-tag">${role}</em>`:''}${i.katim?`<b class="star" title="${i.katim}">★</b>`:''}</div>`;
   return `<div class="pcb"><div class="ph">${avatar(n)}${i.katim?`<b class="star" title="${i.katim}">★</b>`:''}</div><span>${n}</span>${role?`<small class="role">${role}</small>`:(i.nip?`<small>${nipFmt(i.nip)}</small>`:'')}</div>`;
 }
+const EMP_PRIORITY = ["Abdur Rahman", "Agil Yurendi", "Sutio"];
+function sortEmpList(list){
+  return list.slice().sort((a,b)=>{
+    const ia=EMP_PRIORITY.indexOf(a), ib=EMP_PRIORITY.indexOf(b);
+    if(ia!==-1||ib!==-1) return (ia===-1?999:ia)-(ib===-1?999:ib);
+    return 0;
+  });
+}
 function roster(){ // daftar pegawai aktif = bulan terbaru yang punya data
-  const k=AVAIL[AVAIL.length-1]; return k&&ALL_SCH[k]?Object.keys(ALL_SCH[k].data).filter(n=>!EXCLUDE_EMP.has(n)):[];
+  const k=AVAIL[AVAIL.length-1]; return k&&ALL_SCH[k]?sortEmpList(Object.keys(ALL_SCH[k].data).filter(n=>!EXCLUDE_EMP.has(n))):[];
 }
 function renderStaff(){
   const q=(document.getElementById('st-q').value||'').toLowerCase();
@@ -1612,7 +1631,11 @@ let adYear=Math.max(2026,new Date().getFullYear()), adMode='tw'+(Math.floor(new 
 let adSort={key:null,dir:1}, adQ='', adStatus='all', adKatim=false;
 function monthStats(n,y,m){
   const s=ALL_SCH[getKey(y,m)]; if(!s||!s.data[n]) return null;
-  if(s.data[n][1]==='ST'&&s.data[n][s.ndays]==='ST') return {st:true,role:(s.roles&&s.roles[n])||'Studio',P:0,S:0,M:0,DL:0,C:0,L:0,HK:0};
+  if(s.data[n][2]==='ST'&&s.data[n][s.ndays]==='ST'){
+    const o={st:true,role:(s.roles&&s.roles[n])||'Studio',P:0,S:0,M:0,DL:0,C:0,L:0,HK:0};
+    const d1=s.data[n][1]; if(d1&&d1!=='ST'&&d1 in o){ o[d1]=1; o.HK=WORK_CODES.includes(d1)?1:0; }
+    return o;
+  }
   const c={P:0,S:0,M:0,DL:0,C:0,L:0};
   for(let d=1;d<=s.ndays;d++){const v=s.data[n][d]; if(v in c) c[v]++;}
   c.HK=WORK_CODES.reduce((a,k)=>a+c[k],0); return c;
@@ -1636,10 +1659,10 @@ function adData(){
   const months=adMonths(), all=[];
   months.forEach(m=>{const s=ALL_SCH[getKey(adYear,m)];if(s)Object.keys(s.data).forEach(n=>{if(!EXCLUDE_EMP.has(n)&&!all.includes(n))all.push(n);});});
   const q=adQ.trim().toLowerCase();
-  const names=all.filter(n=>{const i=empInfo(n);
+  const names=sortEmpList(all.filter(n=>{const i=empInfo(n);
     if(q&&!(n+' '+i.jabatan+' '+i.nip+' '+i.katim).toLowerCase().includes(q)) return false;
     if(adStatus!=='all'&&i.status!==adStatus) return false;
-    if(adKatim&&!i.katim) return false; return true;});
+    if(adKatim&&!i.katim) return false; return true;}));
   const rows=names.map(n=>{const ms=months.map(m=>monthStats(n,adYear,m));return {n,ms,t:sumStats(ms)};});
   if(adSort.key){
     const k=adSort.key, dir=adSort.dir;
@@ -1908,9 +1931,12 @@ const genJk=n=>GEN.PUTRI.has(n)?'Putri':'Putra';
 
 function genPilihStudio(rng,y,m,prevM,kemarin,hitung){
   const out={}, pakai=new Set();
+  const isJan27=(y===2027&&m===1);
   for(const [kode,jk,kandidat,cadangan] of GEN.SLOTS){
-    const kand=kandidat.filter(n=>genAktif(n,y,m)&&!pakai.has(n));
-    let pref=kand.filter(n=>!kemarin.has(n)&&!prevM.has(n));
+    let kand=kandidat.filter(n=>genAktif(n,y,m)&&!pakai.has(n));
+    // Khusus Jan 2027: Dwi Sapto & Ummu boleh masuk Editor (tgl 1 = P, tgl 2 dst = Studio)
+    const allowPrevM=n=>isJan27&&(n==="Dwi Sapto Widodo"||n==="Ummu Aiman Zakia K");
+    let pref=kand.filter(n=>!kemarin.has(n)&&(!prevM.has(n)||allowPrevM(n)));
     if(!pref.length) pref=kand.filter(n=>!kemarin.has(n));
     if(!pref.length) pref=kand;
     if(!pref.length) pref=cadangan.filter(n=>genAktif(n,y,m)&&!pakai.has(n));
@@ -1932,11 +1958,34 @@ function genBagiPutra(rng,putra){
   }
   throw new Error('Tidak menemukan pembagian tim putra yang memenuhi aturan listrik.');
 }
-function genSusunTim(rng,putri,putra,prevM,percobaan=400){
+const GEN_GENDER_PATTERNS=[
+  ['Putra','Putra','Putri','Putri'],
+  ['Putra','Putri','Putra','Putri'],
+  ['Putra','Putri','Putri','Putra'],
+  ['Putri','Putra','Putra','Putri'],
+  ['Putri','Putra','Putri','Putra'],
+  ['Putri','Putri','Putra','Putra'],
+];
+function genSusunTim(rng,putri,putra,prevM,wajibTim4=null,percobaan=400){
+  // Pilih pola gender secara acak merata DULU; Tim 1 tetap M, Tim 2 tetap P, Tim 3 tetap S, Tim 4 tetap L
+  const butuhPutri4=wajibTim4&&putri.includes(wajibTim4);
+  const polaList=butuhPutri4?GEN_GENDER_PATTERNS.filter(p=>p[3]==='Putri'):GEN_GENDER_PATTERNS;
+  const pola=rng.choice(polaList);
   let terbaik=[], skorB=null;
   for(let i=0;i<percobaan;i++){
-    const [pa,pb]=genBagiPutra(rng,putra), w=rng.shuffle(putri.slice());
-    const ring=rng.shuffle([['Putra',pa.slice().sort()],['Putra',pb.slice().sort()],['Putri',w.slice(0,2).sort()],['Putri',w.slice(2).sort()]]);
+    const [pa,pb]=genBagiPutra(rng,putra);
+    let wa, wb;
+    if(butuhPutri4){
+      const lain=rng.shuffle(putri.filter(n=>n!==wajibTim4));
+      wa=lain.slice(0,2).sort(); wb=[wajibTim4,lain[2]].sort();
+    } else {
+      const w=rng.shuffle(putri.slice());
+      wa=w.slice(0,2).sort(); wb=w.slice(2).sort();
+    }
+    const putraTeams=rng.shuffle([['Putra',pa.slice().sort()],['Putra',pb.slice().sort()]]);
+    const putriTeams=butuhPutri4?[['Putri',wa],['Putri',wb]]:rng.shuffle([['Putri',wa],['Putri',wb]]);
+    let ip=0, iw=0;
+    const ring=pola.map(jk=>jk==='Putra'?putraTeams[ip++]:putriTeams[iw++]);
     let skor=0;
     ring.forEach(([jk,ang],pos)=>ang.forEach(mm=>{
       if(!prevM.has(mm)) return;
@@ -1961,32 +2010,43 @@ function genBuild(y,m,seed){
   const putri=GEN.POOL_PUTRI.filter(n=>genAktif(n,y,m)&&!(n in studio)), putra=GEN.POOL_PUTRA.filter(n=>genAktif(n,y,m)&&!(n in studio));
   if(putri.length!==4) throw new Error(`Jumlah putri tim shift harus 4, didapat ${putri.length}.`);
   if(![6,7].includes(putra.length)) throw new Error(`Jumlah putra tim shift harus 6 atau 7, didapat ${putra.length}.`);
-  const [ring,skor]=genSusunTim(rng,putri,putra,prevM);
-  const order=rng.shuffle([0,1,2,3]); // acak penuh penomoran Tim 1..4 (terpisah dari posisi rotasi tgl 1)
-  const tim={}, timPos={};
-  for(let k=0;k<4;k++){ const nm='Tim '+(k+1), pos=order[k]; tim[nm]=ring[pos]; timPos[nm]=pos; }
-  const names=Object.keys(tim), ringAnggota=ring.map(r=>r[1]);
+  const isJan27=(y===2027&&m===1);
+  const wajibTim4=isJan27?"Ummu Aiman Zakia K":null;
+  const [ring,skor]=genSusunTim(rng,putri,putra,prevM,wajibTim4);
+  const tim={}; ring.forEach(([jk,ang],i)=>tim['Tim '+(i+1)]=[jk,ang]); // Tim 1=M, Tim 2=P, Tim 3=S, Tim 4=L
+  const names=Object.keys(tim), anggota=names.map(t=>tim[t][1]);
 
-  const jadwal={};
+  const jadwal={}, studioDay1={};
   const set=(n,d,v)=>{(jadwal[n]=jadwal[n]||{})[d]=v;};
   for(let d=1;d<=hari;d++){
     const wd=(new Date(y,m-1,d).getDay()+6)%7, libur=merah.has(d);
     GEN.S_SENJUM.forEach(n=>{if(genAktif(n,y,m)) set(n,d,wd<5&&!libur?'S':'L');});
     GEN.S_SENSAB.forEach(n=>{if(genAktif(n,y,m)) set(n,d,wd<6&&!libur?'S':'L');});
-    names.forEach(t=>{const pos=timPos[t]; tim[t][1].forEach(n=>set(n,d,GEN_RING[(d-1+pos)%4]));});
+    names.forEach((t,i)=>anggota[i].forEach(n=>set(n,d,GEN_RING[(d-1+i)%4])));
   }
   // penyesuaian tanggal 1: yang M di akhir bulan lalu wajib P
   const catatan=[], bln=MONTHS_ID[m], akhir=new Date(py,pm,0).getDate();
-  const timOf={}; ringAnggota.forEach((ang,pos)=>ang.forEach(n=>timOf[n]=pos));
+  const timOf={}; names.forEach((t,i)=>anggota[i].forEach(n=>timOf[n]=i));
   const dipakai=new Set(), posKode=c=>GEN_RING.indexOf(c);
   [...prevM].sort().forEach(p=>{
-    if(p in studio){ catatan.push(`${p} (M tgl ${akhir} bulan lalu) bulan ini di studio - jadwal mengikuti studio.`); return; }
+    if(p in studio){
+      if(isJan27&&(p==="Dwi Sapto Widodo"||p==="Ummu Aiman Zakia K")){
+        studioDay1[p]='P';
+        catatan.push(`1 ${bln}: ${p} (M tgl ${akhir} bulan lalu) disambung P; mulai tanggal 2 masuk Studio (${GEN_PERAN[studio[p]]}).`);
+      } else {
+        catatan.push(`${p} (M tgl ${akhir} bulan lalu) bulan ini di studio - jadwal mengikuti studio.`);
+      }
+      return;
+    }
     if(!jadwal[p]) return;
     const b=jadwal[p][1]; if(b==='P') return;
     const awal=`1 ${bln}: ${p} (M tgl ${akhir} bulan lalu) disambung P`;
     const ok=x=>!prevM.has(x)&&!dipakai.has(x);
-    if(p in timOf&&b==='S'){
-      const tL=ringAnggota[posKode('L')], tP=ringAnggota[posKode('P')];
+    if(isJan27&&p==="Ummu Aiman Zakia K"&&b==='L'){
+      // Khusus 1 Januari 2027: Ummu di Tim 4 (L) -> P tanpa perlu pengganti
+      catatan.push(`${awal} (Tim 4/L, tanpa pengganti khusus 1 Januari).`);
+    } else if(p in timOf&&b==='S'){
+      const tL=anggota[posKode('L')], tP=anggota[posKode('P')];
       const samaL=tL.filter(x=>ok(x)&&genJk(x)===genJk(p)), samaP=tP.filter(x=>ok(x)&&genJk(x)===genJk(p)), lainP=tP.filter(ok);
       let q=null;
       if(samaL.length){q=rng.choice(samaL);catatan.push(`${awal}; ${q} (L) masuk S menggantikan ${p} khusus tanggal 1.`);}
@@ -1995,7 +2055,7 @@ function genBuild(y,m,seed){
       else catatan.push(`${awal} menggantikan S khusus tanggal 1.`);
       if(q){jadwal[q][1]='S';dipakai.add(q);}
     } else if(p in timOf&&b==='L'){
-      const kand=ringAnggota[posKode('P')].filter(ok), q=kand.length?rng.choice(kand):null;
+      const kand=anggota[posKode('P')].filter(ok), q=kand.length?rng.choice(kand):null;
       if(q){jadwal[q][1]='L';dipakai.add(q);catatan.push(`${awal}; ${q} (P) libur menggantikan ${p} khusus tanggal 1.`);}
       else catatan.push(`${awal} menggantikan L khusus tanggal 1.`);
     } else catatan.push(`${awal} menggantikan ${b} khusus tanggal 1.`);
@@ -2005,7 +2065,7 @@ function genBuild(y,m,seed){
   GEN.S_SENJUM.concat(GEN.S_SENSAB).forEach(n=>{if(jadwal[n]) kel[n]='S Tetap'+(GEN.S_SENSAB.includes(n)?' (Sen-Sab)':'');});
   Object.keys(studio).forEach(n=>kel[n]='Studio - '+GEN_PERAN[studio[n]]);
   names.forEach(t=>tim[t][1].forEach(n=>kel[n]=t));
-  const h={y,m,seed,hari,jadwal,tim,timPos,studio,kel,catatan,prevM,prevAda:!!ps,merah,skor};
+  const h={y,m,seed,hari,jadwal,tim,studio,studioDay1,kel,catatan,prevM,prevAda:!!ps,merah,skor};
   h.val=genValidasi(h);
   return h;
 }
@@ -2014,7 +2074,7 @@ function genValidasi(h){
   const {jadwal,hari,tim}=h;
   const lg=[]; Object.keys(jadwal).forEach(n=>{for(let d=1;d<hari;d++) if(jadwal[n][d]==='M'&&jadwal[n][d+1]!=='P') lg.push(`${n} tgl ${d}`);});
   cek('Setiap M selalu disambung P (dalam bulan)',!lg.length,lg.slice(0,3).join(', '));
-  const wajib=[...h.prevM].filter(n=>jadwal[n]), gl=wajib.filter(n=>jadwal[n][1]!=='P');
+  const wajib=[...h.prevM].filter(n=>jadwal[n]||(h.studioDay1&&h.studioDay1[n])), gl=wajib.filter(n=>(jadwal[n]?jadwal[n][1]:h.studioDay1[n])!=='P');
   cek('Yang M di akhir bulan lalu -> P tanggal 1',!gl.length,gl.length?gl.join(', '):wajib.length+' orang');
   const tn=Object.keys(tim), putra=tn.filter(t=>tim[t][0]==='Putra'), putri=tn.filter(t=>tim[t][0]==='Putri');
   cek('2 tim putra + 2 tim putri',putra.length===2&&putri.length===2);
@@ -2030,6 +2090,10 @@ function genValidasi(h){
   }
   const pr={}; Object.values(h.studio).forEach(k=>pr[k]=(pr[k]||0)+1);
   cek('Studio: 2 Editor/VTR, 1 CG, 1 Cam',pr.ED===2&&pr.CG===1&&pr.CAM===1);
+  if(h.y===2027&&h.m===1){
+    if(h.studio['Ummu Aiman Zakia K']) cek('Ummu di Studio & P tgl 1',h.studioDay1&&h.studioDay1['Ummu Aiman Zakia K']==='P');
+    else cek('Ummu di Tim 4 (L) & P tgl 1',tim['Tim 4'][1].includes('Ummu Aiman Zakia K')&&jadwal['Ummu Aiman Zakia K'][1]==='P');
+  }
   cek('S tetap hanya S/L (kecuali sambungan P tanggal 1)',GEN.S_SENJUM.concat(GEN.S_SENSAB).filter(n=>jadwal[n]).every(n=>Object.keys(jadwal[n]).every(d=>['S','L'].includes(jadwal[n][d])||(+d===1&&jadwal[n][d]==='P'&&h.prevM.has(n)))));
   const nCode=Object.keys(jadwal).length+Object.keys(h.studio).length;
   cek('Tidak ada pegawai ganda / terlewat',nCode===Object.keys(h.kel).length,nCode+' orang');
@@ -2038,11 +2102,12 @@ function genValidasi(h){
 function genLayout(h){
   const rows=[], kodeOf=n=>Array.from({length:h.hari},(_,i)=>h.jadwal[n][i+1]);
   rows.push({t:'g',text:'S TETAP (Senin - Jumat/Sabtu, libur Minggu & tanggal merah)'});
-  GEN.S_SENJUM.concat(GEN.S_SENSAB).filter(n=>h.jadwal[n]).forEach(n=>rows.push({t:'p',nama:n,kel:h.kel[n],tetap:true,kode:kodeOf(n)}));
+  const sUrut=["Abdur Rahman","Agil Yurendi","Sutio","Widia Salsabila","Shafiyah Fabiaty"];
+  GEN.S_SENJUM.concat(GEN.S_SENSAB).filter(n=>h.jadwal[n]).sort((a,b)=>{const ia=sUrut.indexOf(a),ib=sUrut.indexOf(b);return (ia===-1?999:ia)-(ib===-1?999:ib);}).forEach(n=>rows.push({t:'p',nama:n,kel:h.kel[n],tetap:true,kode:kodeOf(n)}));
   Object.keys(h.tim).forEach(t=>{rows.push({t:'g',text:t.toUpperCase()}); h.tim[t][1].forEach(n=>rows.push({t:'p',nama:n,kel:t,tetap:false,kode:kodeOf(n)}));});
   rows.push({t:'g',text:'STUDIO (jadwal diatur tim studio)'});
   const urut={ED:0,CAM:1,CG:2};
-  Object.keys(h.studio).sort((a,b)=>urut[h.studio[a]]-urut[h.studio[b]]||a.localeCompare(b)).forEach(n=>rows.push({t:'p',nama:n,kel:h.kel[n],tetap:false,studio:GEN_LABEL[h.studio[n]]}));
+  Object.keys(h.studio).sort((a,b)=>urut[h.studio[a]]-urut[h.studio[b]]||a.localeCompare(b)).forEach(n=>{const o={t:'p',nama:n,kel:h.kel[n],tetap:false,studio:GEN_LABEL[h.studio[n]]};if(h.studioDay1&&h.studioDay1[n])o.studioDay1=h.studioDay1[n];rows.push(o);});
   return rows;
 }
 
@@ -2160,17 +2225,17 @@ function genResultHTML(){
   if(!h.prevAda) html+=`<div class="gen-warn">⚠️ Jadwal ${MONTHS_ID[h.m===1?12:h.m-1]} belum ada di spreadsheet — sambungan M→P tanggal 1 dan rotasi studio tidak bisa diperiksa.</div>`;
   html+=`<div class="gen-chips"><span class="gc">Seed <b>${h.seed}</b></span>`+Object.keys(h.tim).map(t=>`<span class="gc">${t}: ${h.tim[t][1].length} org</span>`).join('')+`<span class="gc ${gagal?'bad':'good'}">${gagal?gagal+' aturan belum terpenuhi':'Semua aturan terpenuhi'}</span></div>`;
   html+=`<div class="gen-cols"><div><h4>Validasi</h4><ul class="gen-val">${h.val.map(([ok,t])=>`<li class="${ok?'ok':'no'}">${ok?'✔':'✘'} ${t}</li>`).join('')}</ul></div>
-    <div><h4>Susunan</h4><div class="gen-tim">${Object.keys(h.tim).map(t=>`<div><b>${t}</b> <small style="color:var(--text3)">(tgl 1: ${GEN_RING[h.timPos[t]]})</small> — ${h.tim[t][1].join(', ')}</div>`).join('')}
+    <div><h4>Susunan</h4><div class="gen-tim">${Object.keys(h.tim).map((t,i)=>`<div><b>${t} (${GEN_RING[i]})</b> — ${h.tim[t][1].join(', ')}</div>`).join('')}
     <div><b>Studio</b> — ${Object.keys(h.studio).map(n=>`${n} (${GEN_PERAN[h.studio[n]]})`).join(', ')}</div></div>
     ${h.catatan.length?`<h4>Penyesuaian tanggal 1</h4><ul class="gen-val">${h.catatan.map(c=>`<li>${c}</li>`).join('')}</ul>`:''}</div></div>`;
   const lay=genLayout(h), isMerah=d=>h.merah.has(d)||[0,6].includes(new Date(h.y,h.m-1,d).getDay());
   html+=`<h4>Pratinjau jadwal <small class="note" style="margin:0">— klik sel untuk mengganti kode (P→S→M→L→DL→C), validasi otomatis diperbarui</small></h4><div class="tbl-wrap"><table class="gg"><thead><tr><th class="gn">Nama</th>${Array.from({length:hari},(_,i)=>`<th class="${isMerah(i+1)?'rd':''}">${i+1}<br><small>${nama(i+1)}</small></th>`).join('')}</tr></thead><tbody>`;
   lay.forEach(r=>{
     if(r.t==='g'){ html+=`<tr class="gg-g"><td colspan="${hari+1}">${r.text}</td></tr>`; return; }
-    if(r.studio){ html+=`<tr><td class="gn">${r.nama}</td><td colspan="${hari}" class="gg-st">${r.studio}</td></tr>`; return; }
+    if(r.studio){ html+=r.studioDay1?`<tr><td class="gn">${r.nama}</td><td class="gc-${r.studioDay1}">${r.studioDay1}</td><td colspan="${hari-1}" class="gg-st">${r.studio}</td></tr>`:`<tr><td class="gn">${r.nama}</td><td colspan="${hari}" class="gg-st">${r.studio}</td></tr>`; return; }
     html+=`<tr><td class="gn">${r.nama}</td>`+r.kode.map((k,i)=>`<td class="gc-${k}${gen.edited.has(r.nama+'|'+(i+1))?' ed':''}" onclick="genCell('${r.nama.replace(/'/g,"\\'")}',${i+1})">${k}</td>`).join('')+'</tr>';
   });
-  ['P','S','M'].forEach(k=>{ html+=`<tr class="gg-sum"><td class="gn">Jumlah ${k}</td>`+Array.from({length:hari},(_,i)=>`<td>${Object.keys(h.jadwal).filter(n=>h.jadwal[n][i+1]===k).length}</td>`).join('')+'</tr>'; });
+  ['P','S','M'].forEach(k=>{ html+=`<tr class="gg-sum"><td class="gn">Jumlah ${k}</td>`+Array.from({length:hari},(_,i)=>`<td>${Object.keys(h.jadwal).filter(n=>h.jadwal[n][i+1]===k).length+(i===0&&h.studioDay1?Object.values(h.studioDay1).filter(v=>v===k).length:0)}</td>`).join('')+'</tr>'; });
   html+='</tbody></table></div>';
   const verified=gen.verified===true;
   html+=`<div class="gen-act"><button class="xbtn gen-go" ${verified&&!gen.busy?'':'disabled'} onclick="genPublish(false)">✔ ACC & terbitkan ke spreadsheet</button><button class="xbtn" onclick="gen.seed='';genRun()">🎲 Acak ulang (seed baru)</button><button class="xbtn" onclick="genReset()">↺ Kembalikan hasil generate</button><button class="xbtn" onclick="genExcel()">⬇ Unduh Excel</button>${verified?'':'<span class="note" style="margin:0">Mode pratinjau — login admin diperlukan untuk menerbitkan.</span>'}</div>`;
@@ -2234,9 +2299,19 @@ async function genExcel(){
     if(it.t==='g'){ put(r,1,it.text,{font:{bold:true},fill:'D9D9D9',al:{horizontal:'left',vertical:'middle',indent:1}}); merge(r,1,r,LD); return; }
     no++; put(r,1,no,{al:CEN,b:1}); put(r,2,it.nama,{b:1}); put(r,REKAP,it.nama,{b:1}); put(r,cKet,it.kel||'',{b:1});
     if(it.studio){
-      put(r,DATE0,it.studio,{font:{bold:true},fill:'A5DDD5',al:CEN}); merge(r,DATE0,r,LD);
-      for(let c=DATE0;c<=LD;c++) ws.getCell(r,c).border=BRD;
-      for(let c=cM;c<=cTot;c++) put(r,c,'-',{al:CEN,b:1});
+      if(it.studioDay1){
+        let w=WARNA[it.studioDay1];
+        put(r,DATE0,it.studioDay1,{al:CEN,b:1,fill:w?w[0]:null,font:w?{color:w[1]?{argb:w[1]}:undefined,bold:!!w[2]}:{}});
+        put(r,DATE0+1,it.studio,{font:{bold:true},fill:'A5DDD5',al:CEN}); merge(r,DATE0+1,r,LD);
+        for(let c=DATE0+1;c<=LD;c++) ws.getCell(r,c).border=BRD;
+        const rg=genColL(DATE0)+r+':'+genColL(LD)+r, f=k=>`=COUNTIF(${rg},"${k}")`;
+        [[cM,'M'],[cP,'P'],[cS,'S'],[cL,'L'],[cDL,'DL'],[cC,'C']].forEach(([c,k])=>put(r,c,f(k),{al:CEN,b:1}));
+        put(r,cTot,`=${genColL(cM)}${r}+${genColL(cP)}${r}+${genColL(cS)}${r}+${genColL(cDL)}${r}`,{al:CEN,b:1});
+      } else {
+        put(r,DATE0,it.studio,{font:{bold:true},fill:'A5DDD5',al:CEN}); merge(r,DATE0,r,LD);
+        for(let c=DATE0;c<=LD;c++) ws.getCell(r,c).border=BRD;
+        for(let c=cM;c<=cTot;c++) put(r,c,'-',{al:CEN,b:1});
+      }
       return;
     }
     it.kode.forEach((k,j)=>{

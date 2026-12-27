@@ -1543,9 +1543,9 @@ document.getElementById('pdf-modal-ov').addEventListener('click',e=>{if(e.target
 // Isi data pegawai di sini. status: "PNS" / "PPPK". katim: jabatan tambahan (opsional).
 // Contoh: "Sutio": {status:"PNS", jabatan:"Teknisi Siaran", katim:"Ketua Tim Transmisi"},
 const EMP_INFO = {
-  "Sutio": {nip:"196906011998031011", status:"PNS", jabatan:"Penata Layanan Operasional", katim:"Katim Transmisi & Multiplexing"},
+  "Sutio": {nip:"196906011998031011", status:"PNS", jabatan:"Penata Layanan Operasional", katim:""},
   "Abdur Rahman": {nip:"199608092020121004", status:"PNS", jabatan:"Teknisi Siaran Ahli Pertama", katim:"Katim Perencana, Pengendali, dan Pengembangan Teknik"},
-  "Agil Yurendi": {nip:"199506092020121003", status:"PNS", jabatan:"Asisten Teknisi Siaran Terampil", katim:""},
+  "Agil Yurendi": {nip:"199506092020121003", status:"PNS", jabatan:"Asisten Teknisi Siaran Terampil", katim:"Katim Transmisi & Multiplexing"},
   "Saleh Alkabiir": {nip:"199308152025211022", status:"PPPK", jabatan:"Pengelola Layanan Operasional", katim:""},
   "Ali Usman": {nip:"196904012014091001", status:"PNS", jabatan:"Pengelola Layanan Operasional", katim:""},
   "M. Febriansyah": {nip:"200002152025211004", status:"PPPK", jabatan:"Pengelola Layanan Operasional", katim:""},
@@ -1927,7 +1927,8 @@ function genBagiPutra(rng,putra){
     const a=x.slice(0,asz), b=x.slice(asz);
     const okL=[a,b].every(tm=>{const k=tm.filter(n=>GEN.LISTRIK.has(n)).length;return k>=GEN.LMIN&&k<=GEN.LMAX;});
     const okT=GEN.TERPISAH.every(([p,q])=>!(a.includes(p)&&a.includes(q))&&!(b.includes(p)&&b.includes(q)));
-    if(okL&&okT) return [a,b];
+    const okAli=!putra.includes("Ali Usman")||a.length===b.length||(a.includes("Ali Usman")?a.length>b.length:b.length>a.length);
+    if(okL&&okT&&okAli) return [a,b];
   }
   throw new Error('Tidak menemukan pembagian tim putra yang memenuhi aturan listrik.');
 }
@@ -1961,8 +1962,10 @@ function genBuild(y,m,seed){
   if(putri.length!==4) throw new Error(`Jumlah putri tim shift harus 4, didapat ${putri.length}.`);
   if(![6,7].includes(putra.length)) throw new Error(`Jumlah putra tim shift harus 6 atau 7, didapat ${putra.length}.`);
   const [ring,skor]=genSusunTim(rng,putri,putra,prevM);
-  const tim={}; ring.forEach(([jk,ang],i)=>tim['Tim '+(i+1)]=[jk,ang]);
-  const names=Object.keys(tim), anggota=names.map(t=>tim[t][1]);
+  const order=rng.shuffle([0,1,2,3]); // acak penuh penomoran Tim 1..4 (terpisah dari posisi rotasi tgl 1)
+  const tim={}, timPos={};
+  for(let k=0;k<4;k++){ const nm='Tim '+(k+1), pos=order[k]; tim[nm]=ring[pos]; timPos[nm]=pos; }
+  const names=Object.keys(tim), ringAnggota=ring.map(r=>r[1]);
 
   const jadwal={};
   const set=(n,d,v)=>{(jadwal[n]=jadwal[n]||{})[d]=v;};
@@ -1970,11 +1973,11 @@ function genBuild(y,m,seed){
     const wd=(new Date(y,m-1,d).getDay()+6)%7, libur=merah.has(d);
     GEN.S_SENJUM.forEach(n=>{if(genAktif(n,y,m)) set(n,d,wd<5&&!libur?'S':'L');});
     GEN.S_SENSAB.forEach(n=>{if(genAktif(n,y,m)) set(n,d,wd<6&&!libur?'S':'L');});
-    names.forEach((t,i)=>anggota[i].forEach(n=>set(n,d,GEN_RING[(d-1+i)%4])));
+    names.forEach(t=>{const pos=timPos[t]; tim[t][1].forEach(n=>set(n,d,GEN_RING[(d-1+pos)%4]));});
   }
   // penyesuaian tanggal 1: yang M di akhir bulan lalu wajib P
   const catatan=[], bln=MONTHS_ID[m], akhir=new Date(py,pm,0).getDate();
-  const timOf={}; names.forEach((t,i)=>anggota[i].forEach(n=>timOf[n]=i));
+  const timOf={}; ringAnggota.forEach((ang,pos)=>ang.forEach(n=>timOf[n]=pos));
   const dipakai=new Set(), posKode=c=>GEN_RING.indexOf(c);
   [...prevM].sort().forEach(p=>{
     if(p in studio){ catatan.push(`${p} (M tgl ${akhir} bulan lalu) bulan ini di studio - jadwal mengikuti studio.`); return; }
@@ -1983,7 +1986,7 @@ function genBuild(y,m,seed){
     const awal=`1 ${bln}: ${p} (M tgl ${akhir} bulan lalu) disambung P`;
     const ok=x=>!prevM.has(x)&&!dipakai.has(x);
     if(p in timOf&&b==='S'){
-      const tL=anggota[posKode('L')], tP=anggota[posKode('P')];
+      const tL=ringAnggota[posKode('L')], tP=ringAnggota[posKode('P')];
       const samaL=tL.filter(x=>ok(x)&&genJk(x)===genJk(p)), samaP=tP.filter(x=>ok(x)&&genJk(x)===genJk(p)), lainP=tP.filter(ok);
       let q=null;
       if(samaL.length){q=rng.choice(samaL);catatan.push(`${awal}; ${q} (L) masuk S menggantikan ${p} khusus tanggal 1.`);}
@@ -1992,7 +1995,7 @@ function genBuild(y,m,seed){
       else catatan.push(`${awal} menggantikan S khusus tanggal 1.`);
       if(q){jadwal[q][1]='S';dipakai.add(q);}
     } else if(p in timOf&&b==='L'){
-      const kand=anggota[posKode('P')].filter(ok), q=kand.length?rng.choice(kand):null;
+      const kand=ringAnggota[posKode('P')].filter(ok), q=kand.length?rng.choice(kand):null;
       if(q){jadwal[q][1]='L';dipakai.add(q);catatan.push(`${awal}; ${q} (P) libur menggantikan ${p} khusus tanggal 1.`);}
       else catatan.push(`${awal} menggantikan L khusus tanggal 1.`);
     } else catatan.push(`${awal} menggantikan ${b} khusus tanggal 1.`);
@@ -2002,7 +2005,7 @@ function genBuild(y,m,seed){
   GEN.S_SENJUM.concat(GEN.S_SENSAB).forEach(n=>{if(jadwal[n]) kel[n]='S Tetap'+(GEN.S_SENSAB.includes(n)?' (Sen-Sab)':'');});
   Object.keys(studio).forEach(n=>kel[n]='Studio - '+GEN_PERAN[studio[n]]);
   names.forEach(t=>tim[t][1].forEach(n=>kel[n]=t));
-  const h={y,m,seed,hari,jadwal,tim,studio,kel,catatan,prevM,prevAda:!!ps,merah,skor};
+  const h={y,m,seed,hari,jadwal,tim,timPos,studio,kel,catatan,prevM,prevAda:!!ps,merah,skor};
   h.val=genValidasi(h);
   return h;
 }
@@ -2021,6 +2024,10 @@ function genValidasi(h){
   const lis=putra.map(t=>tim[t][1].filter(n=>GEN.LISTRIK.has(n)).length);
   cek(`Listrik tiap tim putra ${GEN.LMIN}-${GEN.LMAX} orang`,lis.every(x=>x>=GEN.LMIN&&x<=GEN.LMAX),'['+lis.join(', ')+']');
   cek('Amin & Belbi beda tim',GEN.TERPISAH.every(([p,q])=>tn.every(t=>!(tim[t][1].includes(p)&&tim[t][1].includes(q)))));
+  if(putra.some(t=>tim[t][1].includes('Ali Usman'))&&tim[putra[0]][1].length!==tim[putra[1]][1].length){
+    const tAli=putra.find(t=>tim[t][1].includes('Ali Usman'));
+    cek('Ali Usman di tim putra 4 orang',tim[tAli][1].length===Math.max(tim[putra[0]][1].length,tim[putra[1]][1].length),tAli+' ('+tim[tAli][1].length+' org)');
+  }
   const pr={}; Object.values(h.studio).forEach(k=>pr[k]=(pr[k]||0)+1);
   cek('Studio: 2 Editor/VTR, 1 CG, 1 Cam',pr.ED===2&&pr.CG===1&&pr.CAM===1);
   cek('S tetap hanya S/L (kecuali sambungan P tanggal 1)',GEN.S_SENJUM.concat(GEN.S_SENSAB).filter(n=>jadwal[n]).every(n=>Object.keys(jadwal[n]).every(d=>['S','L'].includes(jadwal[n][d])||(+d===1&&jadwal[n][d]==='P'&&h.prevM.has(n)))));
@@ -2153,7 +2160,7 @@ function genResultHTML(){
   if(!h.prevAda) html+=`<div class="gen-warn">⚠️ Jadwal ${MONTHS_ID[h.m===1?12:h.m-1]} belum ada di spreadsheet — sambungan M→P tanggal 1 dan rotasi studio tidak bisa diperiksa.</div>`;
   html+=`<div class="gen-chips"><span class="gc">Seed <b>${h.seed}</b></span>`+Object.keys(h.tim).map(t=>`<span class="gc">${t}: ${h.tim[t][1].length} org</span>`).join('')+`<span class="gc ${gagal?'bad':'good'}">${gagal?gagal+' aturan belum terpenuhi':'Semua aturan terpenuhi'}</span></div>`;
   html+=`<div class="gen-cols"><div><h4>Validasi</h4><ul class="gen-val">${h.val.map(([ok,t])=>`<li class="${ok?'ok':'no'}">${ok?'✔':'✘'} ${t}</li>`).join('')}</ul></div>
-    <div><h4>Susunan</h4><div class="gen-tim">${Object.keys(h.tim).map(t=>`<div><b>${t}</b> — ${h.tim[t][1].join(', ')}</div>`).join('')}
+    <div><h4>Susunan</h4><div class="gen-tim">${Object.keys(h.tim).map(t=>`<div><b>${t}</b> <small style="color:var(--text3)">(tgl 1: ${GEN_RING[h.timPos[t]]})</small> — ${h.tim[t][1].join(', ')}</div>`).join('')}
     <div><b>Studio</b> — ${Object.keys(h.studio).map(n=>`${n} (${GEN_PERAN[h.studio[n]]})`).join(', ')}</div></div>
     ${h.catatan.length?`<h4>Penyesuaian tanggal 1</h4><ul class="gen-val">${h.catatan.map(c=>`<li>${c}</li>`).join('')}</ul>`:''}</div></div>`;
   const lay=genLayout(h), isMerah=d=>h.merah.has(d)||[0,6].includes(new Date(h.y,h.m-1,d).getDay());
@@ -2166,7 +2173,7 @@ function genResultHTML(){
   ['P','S','M'].forEach(k=>{ html+=`<tr class="gg-sum"><td class="gn">Jumlah ${k}</td>`+Array.from({length:hari},(_,i)=>`<td>${Object.keys(h.jadwal).filter(n=>h.jadwal[n][i+1]===k).length}</td>`).join('')+'</tr>'; });
   html+='</tbody></table></div>';
   const verified=gen.verified===true;
-  html+=`<div class="gen-act"><button class="xbtn gen-go" ${verified&&!gen.busy?'':'disabled'} onclick="genPublish(false)">✔ ACC & terbitkan ke spreadsheet</button><button class="xbtn" onclick="genRun()">🎲 Acak ulang (seed baru)</button><button class="xbtn" onclick="genReset()">↺ Kembalikan hasil generate</button><button class="xbtn" onclick="genExcel()">⬇ Unduh Excel</button>${verified?'':'<span class="note" style="margin:0">Mode pratinjau — login admin diperlukan untuk menerbitkan.</span>'}</div>`;
+  html+=`<div class="gen-act"><button class="xbtn gen-go" ${verified&&!gen.busy?'':'disabled'} onclick="genPublish(false)">✔ ACC & terbitkan ke spreadsheet</button><button class="xbtn" onclick="gen.seed='';genRun()">🎲 Acak ulang (seed baru)</button><button class="xbtn" onclick="genReset()">↺ Kembalikan hasil generate</button><button class="xbtn" onclick="genExcel()">⬇ Unduh Excel</button>${verified?'':'<span class="note" style="margin:0">Mode pratinjau — login admin diperlukan untuk menerbitkan.</span>'}</div>`;
   if(gen.msg) html+=gen.msg.ok?`<div class="gen-ok">✅ Jadwal ${gen.msg.tab} berhasil diterbitkan dan sudah terbaca web. <a href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${gen.msg.gid}" target="_blank" rel="noopener">Buka tab di spreadsheet</a> · <a href="${pdfExportUrl(gen.msg.gid)}" target="_blank" rel="noopener">Unduh PDF</a> · Excel: tombol <b>Unduh Excel</b> di atas atau File → Download di spreadsheet</div>`:`<div class="gen-warn">❌ Gagal: ${gen.msg.text}</div>`;
   return html;
 }
@@ -2254,7 +2261,7 @@ async function genExcel(){
   const now=new Date(), tgl=now.getDate()+' '+MONTHS_ID[now.getMonth()+1].toUpperCase()+' '+now.getFullYear();
   [[0,'Mengetahui, :'],[1,'KETUA TIM PERENCANA, PENGENDALIAN'],[2,'DAN PENGEMBANGAN TEKNIK'],[6,'ABDUR RAHMAN, S. Si'],[7,'NIP : 199608092020121004']].forEach(([o,t])=>put(r0+o,2,t));
   const mid=Math.min(22,LD);
-  [[0,'PALEMBANG, '+tgl],[1,'KETUA TIM TRANSMISI DAN MULTIPLEXING'],[6,'SUTIO, S.E.'],[7,'NIP : 196906011998031011']].forEach(([o,t])=>put(r0+o,mid,t));
+  [[0,'PALEMBANG, '+tgl],[1,'KETUA TIM TRANSMISI DAN MULTIPLEXING'],[6,'AGIL YURENDI'],[7,'NIP : 199506092020121003']].forEach(([o,t])=>put(r0+o,mid,t));
   const buf=await wb.xlsx.writeBuffer();
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
   a.download=`JADWAL_DINAS_TX_${MONTHS_ID[h.m].toUpperCase()}_${h.y}.xlsx`; document.body.appendChild(a); a.click(); a.remove();

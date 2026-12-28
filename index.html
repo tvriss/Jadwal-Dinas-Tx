@@ -552,6 +552,9 @@ td.st{color:#0f766e!important;font-weight:700;font-family:'DM Sans',sans-serif!i
 .gen-val{list-style:none;padding:0;margin:0;font-size:12px;color:var(--text2)}.gen-val li{padding:2px 0}.gen-val li.ok{color:#1e8e4e}.gen-val li.no{color:#d33;font-weight:700}
 [data-theme="dark"] .gen-val li.ok{color:#6ee7a0}[data-theme="dark"] .gen-val li.no{color:#ff8b8b}
 .gen-tim{font-size:12px;color:var(--text2);line-height:1.7}.gen-tim b{color:var(--text)}
+.gg td.gn-sw{cursor:pointer}.gg td.gn-sw:hover{background:rgba(201,168,76,.22)}.gg td.gn-sel{background:#f5c542!important;color:#231b00!important;font-weight:700}
+.gen-swap{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 10px;margin:8px 0 10px;border-radius:10px;background:var(--bg3);border:1px solid var(--border);font-size:12px}.gen-swap .inp{min-width:0;max-width:220px;padding:5px 8px;font-size:12px}
+.gg td.gc-kunci{cursor:default;opacity:.85}.gen-tabs{margin-bottom:12px}
 table.gg{border-collapse:collapse;font-size:10.5px}.gg th,.gg td{padding:3px 0;text-align:center;min-width:24px;border:1px solid var(--border)}
 .gg th{font-size:9.5px;color:var(--text2);background:var(--bg3)}.gg th.rd{color:#e33}.gg th small{font-size:8px;font-weight:400}
 .gg td.gn,.gg th.gn{text-align:left;padding:3px 8px;min-width:150px;position:sticky;left:0;background:var(--bg3);color:var(--text);z-index:1}
@@ -612,6 +615,10 @@ table.gg{border-collapse:collapse;font-size:10.5px}.gg th,.gg td{padding:3px 0;t
 
   <section class="view active" id="view-home">
   <div class="bday hidden" id="bday"></div>
+  <div class="tabs gen-tabs" id="home-tabs">
+    <button class="tab active" data-m="tx" onclick="setBeranda('tx')">📡 Transmisi</button>
+    <button class="tab" data-m="lis" onclick="setBeranda('lis')">⚡ Listrik</button>
+  </div>
   <!-- TOP ROW: Tanggal + Tri-Day Panel (single unified panel) -->
   <div class="top-row">
     <div class="today-panel">
@@ -1009,7 +1016,18 @@ function clampMonth(){
 }
 
 function getKey(y,m){return `${y}-${m}`;}
-function getSchData(y,m){return ALL_SCH[getKey(y,m)]||null;}
+let berandaMode='tx'; // 'tx' = transmisi, 'lis' = listrik (hanya memengaruhi Beranda)
+function getSchData(y,m){const k=getKey(y,m); return berandaMode==='lis'?lisView(k):ALL_SCH[k]||null;}
+function lisView(key){
+  const L=ALL_SCH[key]&&listrikDariSheet(key); if(!L) return null;
+  const data={}; L.rows.forEach(r=>{data[r.nama]=[,].concat(r.studio?[r.day1||'']:r.kode);});
+  return {ndays:L.hari,firstDow:new Date(L.y,L.m-1,1).getDay(),data,roles:{},src:'sheet'};
+}
+function setBeranda(mode){
+  berandaMode=mode;
+  document.querySelectorAll('#home-tabs button').forEach(b=>b.classList.toggle('active',b.dataset.m===mode));
+  empClear(); renderAll();
+}
 function getHolidays(y,m){return HOLIDAYS[getKey(y,m)]||{};}
 
 function getShifts(y,m,d){
@@ -1392,7 +1410,27 @@ function normShift(x){
   const alias={PAGI:'P',SIANG:'S',MALAM:'M',LIBUR:'L',CUTI:'C',DINASLUAR:'DL',DINAS:'DL',DLK:'DL'};
   return alias[t]||t;
 }
+/* Blok "JADWAL SHIFT LISTRIK" ada di bawah jadwal transmisi pada tab yang sama */
+function parseListrik(rows, ndays){
+  const out={};
+  for(const row of rows){
+    const name=(row[1]||'').trim();
+    if(/^jumlah/i.test(name)) break;
+    if(!LIS_NAMA.includes(name)) continue;
+    const arr=[,];
+    let role=studioRole((row[2]||'').trim())||'';
+    const role2=studioRole((row[3]||'').trim());
+    if(role) for(let d=1;d<=ndays;d++) arr[d]='ST';
+    else if(role2){ role=role2; arr[1]=normShift(row[2]); for(let d=2;d<=ndays;d++) arr[d]='ST'; }
+    else for(let d=1;d<=ndays;d++) arr[d]=normShift(row[1+d]);
+    out[name]={kode:arr,role};
+  }
+  return Object.keys(out).length?out:null;
+}
 function parseMonthCSV(rows, ndays){
+  let listrik=null;
+  const li=rows.findIndex(r=>[r[0],r[1]].some(c=>/^\s*JADWAL SHIFT LISTRIK/i.test(c||'')));
+  if(li>=0){ listrik=parseListrik(rows.slice(li+1), ndays); rows=rows.slice(0,li); }
   // Cari baris header: kolom A = "No", kolom B = "Nama" (fleksibel spasi/kapital/titik)
   const norm=s=>(s||'').toString().trim().toLowerCase().replace(/[.\s]+$/,'');
   let headerRowIdx=-1;
@@ -1436,7 +1474,7 @@ function parseMonthCSV(rows, ndays){
     data[name]=arr;
   }
   if(!Object.keys(data).length) throw new Error('tidak ada baris pegawai yang valid ditemukan (kolom "No" harus angka & kolom "Nama" harus terisi)');
-  return { ndays, data, unknown, roles };
+  return { ndays, data, unknown, roles, listrik };
 }
 
 async function loadSheetMonth(key, tabName){
@@ -1446,9 +1484,9 @@ async function loadSheetMonth(key, tabName){
   try{
     const csv=await fetchSheetCSV(tabName);
     const rows=csvToRows(csv);
-    const {data,unknown,roles}=parseMonthCSV(rows, ndays);
+    const {data,unknown,roles,listrik}=parseMonthCSV(rows, ndays);
     const firstDow=new Date(y,m-1,1).getDay();
-    ALL_SCH[key]={ndays,firstDow,data,src:'sheet',tab:tabName,unknown,roles};
+    ALL_SCH[key]={ndays,firstDow,data,src:'sheet',tab:tabName,unknown,roles,listrik};
     if(Object.keys(unknown).length) console.warn('⚠️ Kode shift tidak dikenali di',key,unknown);
     if(!AVAIL.includes(key)) AVAIL.push(key);
     sortAvail();
@@ -1511,6 +1549,7 @@ function pdfPath(key){
   return `jadwal-${MONTHS_ID[m].toLowerCase()}-${y}.pdf`;
 }
 function openPdf(key){
+  if(!PDF_FILES[key]&&ALL_SCH[key]&&ALL_SCH[key].listrik&&window.jspdf){ buatPDF(txDariSheet(key),listrikDariSheet(key)); return; }
   if(!PDF_FILES[key]&&PDF_GID[key]){ window.open(pdfExportUrl(PDF_GID[key]),'_blank','noopener'); return; }   // PDF langsung dari spreadsheet
   const base=pdfPath(key);
   const path=base+'?v='+Math.floor(Date.now()/600000); // cache-bust 10 menit agar PDF terbaru langsung tampil
@@ -1558,6 +1597,9 @@ const EMP_INFO = {
   "Agil Yurendi": {nip:"199506092020121003", status:"PNS", jabatan:"Asisten Teknisi Siaran Terampil", katim:"Katim Transmisi & Multiplexing"},
   "Sutio": {nip:"196906011998031011", status:"PNS", jabatan:"Penata Layanan Operasional", katim:""},
   "Saleh Alkabiir": {nip:"199308152025211022", status:"PPPK", jabatan:"Pengelola Layanan Operasional", katim:""},
+  "M. Edison, S.Sos": {nip:"", status:"", jabatan:"", katim:""},
+  "Riyan Kurniawan": {nip:"", status:"", jabatan:"", katim:""},
+  "Muhammad Rifki": {nip:"", status:"", jabatan:"", katim:""},
   "Ali Usman": {nip:"196904012014091001", status:"PNS", jabatan:"Pengelola Layanan Operasional", katim:""},
   "M. Febriansyah": {nip:"200002152025211004", status:"PPPK", jabatan:"Pengelola Layanan Operasional", katim:""},
   "Belbi Candra": {nip:"200210252025211001", status:"PPPK", jabatan:"Pengelola Layanan Operasional", katim:""},
@@ -1614,9 +1656,11 @@ function sortEmpList(list){
 function roster(){ // daftar pegawai aktif = bulan terbaru yang punya data
   const k=AVAIL[AVAIL.length-1]; return k&&ALL_SCH[k]?sortEmpList(Object.keys(ALL_SCH[k].data).filter(n=>!EXCLUDE_EMP.has(n))):[];
 }
+function rosterSemua(){ const r=roster(); return r.concat(LIS_NAMA.filter(n=>!r.includes(n))); } // + petugas listrik saja
+function rosterBeranda(){ return berandaMode==='lis'?LIS_NAMA:roster(); }
 function renderStaff(){
   const q=(document.getElementById('st-q').value||'').toLowerCase();
-  const list=roster().filter(n=>{const i=empInfo(n);return (n+i.jabatan+i.katim+i.status+i.nip).toLowerCase().includes(q);});
+  const list=rosterSemua().filter(n=>{const i=empInfo(n);return (n+i.jabatan+i.katim+i.status+i.nip).toLowerCase().includes(q);});
   document.getElementById('st-count').textContent=list.length+' pegawai';
   document.getElementById('staff-grid').innerHTML=list.map((n,x)=>{
     const i=empInfo(n),st=i.status.toLowerCase();
@@ -1629,8 +1673,8 @@ function renderStaff(){
 /* --- Administrasi: rekap TW & tahunan --- */
 let adYear=Math.max(2026,new Date().getFullYear()), adMode='tw'+(Math.floor(new Date().getMonth()/3)+1), adOpen=new Set();
 let adSort={key:null,dir:1}, adQ='', adStatus='all', adKatim=false;
-function monthStats(n,y,m){
-  const s=ALL_SCH[getKey(y,m)]; if(!s||!s.data[n]) return null;
+function monthStats(n,y,m,sumber){
+  const s=sumber||ALL_SCH[getKey(y,m)]; if(!s||!s.data[n]) return null;
   if(s.data[n][2]==='ST'&&s.data[n][s.ndays]==='ST'){
     const o={st:true,role:(s.roles&&s.roles[n])||'Studio',P:0,S:0,M:0,DL:0,C:0,L:0,HK:0};
     const d1=s.data[n][1]; if(d1&&d1!=='ST'&&d1 in o){ o[d1]=1; o.HK=WORK_CODES.includes(d1)?1:0; }
@@ -1869,11 +1913,11 @@ setInterval(renderBirthday,60000);
 /* ===== Pencarian pegawai di Beranda ===== */
 let focusEmp='', _empListKey='';
 function fillEmpList(){
-  const r=roster(), k=r.join('|'); if(k===_empListKey) return; _empListKey=k;
+  const r=rosterBeranda(), k=r.join('|'); if(k===_empListKey) return; _empListKey=k;
   const dl=document.getElementById('emp-list'); if(dl) dl.innerHTML=r.map(n=>`<option value="${n}">`).join('');
 }
 function empSearch(v){
-  const q=v.trim().toLowerCase(), r=roster(); let hit='';
+  const q=v.trim().toLowerCase(), r=rosterBeranda(); let hit='';
   if(q){ hit=r.find(n=>n.toLowerCase()===q)||''; if(!hit){const m=r.filter(n=>n.toLowerCase().includes(q)); if(m.length===1) hit=m[0];} }
   focusEmp=hit; renderCal(); renderEmpSum();
 }
@@ -1882,7 +1926,7 @@ function renderEmpSum(){
   const el=document.getElementById('emp-sum'), btn=document.getElementById('emp-clear'); if(!el) return;
   if(!focusEmp){ el.innerHTML=''; btn.style.display='none'; return; }
   btn.style.display='';
-  const c=monthStats(focusEmp,viewYear,viewMonth);
+  const c=monthStats(focusEmp,viewYear,viewMonth,getSchData(viewYear,viewMonth));
   el.innerHTML=avatar(focusEmp,28)+`<span><b>${focusEmp}</b> · ${MONTHS_ID[viewMonth]} ${viewYear}: `+(c?`hari kerja <b>${c.HK}</b> · P ${c.P} · S ${c.S} · M ${c.M} · DL ${c.DL} · C ${c.C} · L ${c.L}`:'tidak ada di jadwal bulan ini')+`</span>`;
 }
 
@@ -2061,11 +2105,9 @@ function genBuild(y,m,seed){
     } else catatan.push(`${awal} menggantikan ${b} khusus tanggal 1.`);
     jadwal[p][1]='P';
   });
-  const kel={};
-  GEN.S_SENJUM.concat(GEN.S_SENSAB).forEach(n=>{if(jadwal[n]) kel[n]='S Tetap'+(GEN.S_SENSAB.includes(n)?' (Sen-Sab)':'');});
-  Object.keys(studio).forEach(n=>kel[n]='Studio - '+GEN_PERAN[studio[n]]);
-  names.forEach(t=>tim[t][1].forEach(n=>kel[n]=t));
-  const h={y,m,seed,hari,jadwal,tim,studio,studioDay1,kel,catatan,prevM,prevAda:!!ps,merah,skor};
+  const tetap=GEN.S_SENJUM.concat(GEN.S_SENSAB).filter(n=>jadwal[n]), sensab=GEN.S_SENSAB.filter(n=>jadwal[n]);
+  const h={y,m,seed,hari,jadwal,tim,studio,studioDay1,tetap,sensab,catatan,prevM,prevAda:!!ps,merah,skor};
+  h.kel=genKel(h);
   h.val=genValidasi(h);
   return h;
 }
@@ -2094,7 +2136,7 @@ function genValidasi(h){
     if(h.studio['Ummu Aiman Zakia K']) cek('Ummu di Studio & P tgl 1',h.studioDay1&&h.studioDay1['Ummu Aiman Zakia K']==='P');
     else cek('Ummu di Tim 4 (L) & P tgl 1',tim['Tim 4'][1].includes('Ummu Aiman Zakia K')&&jadwal['Ummu Aiman Zakia K'][1]==='P');
   }
-  cek('S tetap hanya S/L (kecuali sambungan P tanggal 1)',GEN.S_SENJUM.concat(GEN.S_SENSAB).filter(n=>jadwal[n]).every(n=>Object.keys(jadwal[n]).every(d=>['S','L'].includes(jadwal[n][d])||(+d===1&&jadwal[n][d]==='P'&&h.prevM.has(n)))));
+  cek('S tetap hanya S/L (kecuali sambungan P tanggal 1)',h.tetap.filter(n=>jadwal[n]).every(n=>Object.keys(jadwal[n]).every(d=>['S','L'].includes(jadwal[n][d])||(+d===1&&jadwal[n][d]==='P'&&h.prevM.has(n)))));
   const nCode=Object.keys(jadwal).length+Object.keys(h.studio).length;
   cek('Tidak ada pegawai ganda / terlewat',nCode===Object.keys(h.kel).length,nCode+' orang');
   return out;
@@ -2103,7 +2145,7 @@ function genLayout(h){
   const rows=[], kodeOf=n=>Array.from({length:h.hari},(_,i)=>h.jadwal[n][i+1]);
   rows.push({t:'g',text:'S TETAP (Senin - Jumat/Sabtu, libur Minggu & tanggal merah)'});
   const sUrut=["Abdur Rahman","Agil Yurendi","Sutio","Widia Salsabila","Shafiyah Fabiaty"];
-  GEN.S_SENJUM.concat(GEN.S_SENSAB).filter(n=>h.jadwal[n]).sort((a,b)=>{const ia=sUrut.indexOf(a),ib=sUrut.indexOf(b);return (ia===-1?999:ia)-(ib===-1?999:ib);}).forEach(n=>rows.push({t:'p',nama:n,kel:h.kel[n],tetap:true,kode:kodeOf(n)}));
+  h.tetap.filter(n=>h.jadwal[n]).sort((a,b)=>{const ia=sUrut.indexOf(a),ib=sUrut.indexOf(b);return (ia===-1?999:ia)-(ib===-1?999:ib);}).forEach(n=>rows.push({t:'p',nama:n,kel:h.kel[n],tetap:true,kode:kodeOf(n)}));
   Object.keys(h.tim).forEach(t=>{rows.push({t:'g',text:t.toUpperCase()}); h.tim[t][1].forEach(n=>rows.push({t:'p',nama:n,kel:t,tetap:false,kode:kodeOf(n)}));});
   rows.push({t:'g',text:'STUDIO (jadwal diatur tim studio)'});
   const urut={ED:0,CAM:1,CG:2};
@@ -2112,7 +2154,7 @@ function genLayout(h){
 }
 
 /* ---- state & tampilan ---- */
-const gen={token:null,tokenAt:0,last:0,refreshing:false,email:'',verified:false,err:'',res:null,edited:new Set(),y:0,m:0,seed:'',busy:false,msg:null,errGen:''};
+const gen={token:null,tokenAt:0,last:0,refreshing:false,email:'',verified:false,err:'',res:null,edited:new Set(),swaps:[],hist:[],pick:'',swapA:'',swapB:'',swapDay:0,tab:'tx',y:0,m:0,seed:'',busy:false,msg:null,errGen:''};
 function genDefaultPeriod(){
   if(gen.y) return;
   const k=AVAIL[AVAIL.length-1]; let [y,m]=k?k.split('-').map(Number):[new Date().getFullYear(),new Date().getMonth()+1];
@@ -2162,7 +2204,7 @@ function genUpdateUi(){
 function genLogout(reason){
   const wasOn=gen.verified===true;
   gen.token=null; gen.verified=false; gen.email='';
-  if(reason!=='expired'){ gen.res=null; gen.edited=new Set(); gen.msg=null; }
+  if(reason!=='expired'){ gen.res=null; genResetState(); gen.msg=null; lis.res=null; lis.msg=null; }
   try{google.accounts.id.disableAutoSelect();}catch(e){}
   genUpdateUi();
   if(curView==='gen'&&reason!=='expired') setView('home'); else if(curView==='gen') renderGen();
@@ -2186,14 +2228,18 @@ function genRun(){
   gen.errGen=''; gen.msg=null;
   try{
     const seed=(String(gen.seed).trim()===''?genRandSeed():+gen.seed); gen.seed=seed;
-    gen.res=genBuild(gen.y,gen.m,seed); gen.edited=new Set();
+    gen.res=genBuild(gen.y,gen.m,seed); genResetState();
   }catch(e){ gen.res=null; gen.errGen=e.message; }
   renderGen();
 }
 function genCell(n,d){
-  const h=gen.res; if(!h||!h.jadwal[n]) return;
-  const cur=h.jadwal[n][d], nx=GEN_CODES[(GEN_CODES.indexOf(cur)+1)%GEN_CODES.length];
-  h.jadwal[n][d]=nx; gen.edited.add(n+'|'+d); h.val=genValidasi(h); renderGen();
+  const h=gen.res; if(!h) return;
+  const st=d===1&&h.studioDay1[n];
+  if(!st&&!h.jadwal[n]) return;
+  genSnapshot();
+  const cur=st?h.studioDay1[n]:h.jadwal[n][d], nx=GEN_CODES[(GEN_CODES.indexOf(cur)+1)%GEN_CODES.length];
+  if(st) h.studioDay1[n]=nx; else h.jadwal[n][d]=nx;
+  gen.edited.add(n+'|'+d); h.val=genValidasi(h); renderGen();
 }
 function genReset(){ if(gen.res){ gen.seed=gen.res.seed; genRun(); } }
 async function genPublish(overwrite){
@@ -2204,7 +2250,7 @@ async function genPublish(overwrite){
   }
   gen.busy=true; gen.msg=null; renderGen();
   try{
-    const catatan=h.catatan.concat(gen.edited.size?[`Ada ${gen.edited.size} sel diedit manual setelah generate.`]:[]);
+    const catatan=genNotes(h);
     const r=await genApi('publish',{year:h.y,month:h.m,hari:h.hari,seed:h.seed,merah:[...h.merah],catatan,overwrite:!!overwrite,rows:genLayout(h)});
     if(!r.ok&&r.code==='EXISTS'){ gen.busy=false; if(confirm(`${r.error}\nTimpa? Tab lama tidak dihapus, hanya diarsipkan (disembunyikan).`)) return genPublish(true); renderGen(); return; }
     if(!r.ok) throw new Error(r.error);
@@ -2229,17 +2275,28 @@ function genResultHTML(){
     <div><b>Studio</b> — ${Object.keys(h.studio).map(n=>`${n} (${GEN_PERAN[h.studio[n]]})`).join(', ')}</div></div>
     ${h.catatan.length?`<h4>Penyesuaian tanggal 1</h4><ul class="gen-val">${h.catatan.map(c=>`<li>${c}</li>`).join('')}</ul>`:''}</div></div>`;
   const lay=genLayout(h), isMerah=d=>h.merah.has(d)||[0,6].includes(new Date(h.y,h.m-1,d).getDay());
-  html+=`<h4>Pratinjau jadwal <small class="note" style="margin:0">— klik sel untuk mengganti kode (P→S→M→L→DL→C), validasi otomatis diperbarui</small></h4><div class="tbl-wrap"><table class="gg"><thead><tr><th class="gn">Nama</th>${Array.from({length:hari},(_,i)=>`<th class="${isMerah(i+1)?'rd':''}">${i+1}<br><small>${nama(i+1)}</small></th>`).join('')}</tr></thead><tbody>`;
+  const orang=lay.filter(r=>r.t==='p');
+  const opsi=sel=>'<option value="">— pilih pegawai —</option>'+orang.map(o=>`<option value="${o.nama}"${sel===o.nama?' selected':''}>${o.nama} (${o.kel||''})</option>`).join('');
+  html+=`<h4>Pratinjau jadwal <small class="note" style="margin:0">— klik <b>sel</b> untuk ganti kode (P→S→M→L→DL→C), klik <b>dua nama</b> untuk tukar</small></h4>
+    <div class="gen-swap"><b>🔁 Tukar pegawai</b>
+    <select class="inp sel" onchange="gen.swapA=this.value">${opsi(gen.swapA)}</select><span>↔</span>
+    <select class="inp sel" onchange="gen.swapB=this.value">${opsi(gen.swapB)}</select>
+    <select class="inp sel" onchange="gen.swapDay=+this.value"><option value="0">Sebulan penuh</option>${Array.from({length:hari},(_,i)=>`<option value="${i+1}"${gen.swapDay===i+1?' selected':''}>Tanggal ${i+1} saja</option>`).join('')}</select>
+    <button class="xbtn gen-go" onclick="genSwapBtn()">Tukar</button>
+    <button class="xbtn" onclick="genUndo()" ${gen.hist.length?'':'disabled'}>↶ Urungkan</button></div>`;
+  if(gen.swaps.length) html+=`<div class="note" style="margin:0 0 8px">Sudah ditukar: ${gen.swaps.join(' · ')}</div>`;
+  html+=`<div class="tbl-wrap"><table class="gg"><thead><tr><th class="gn">Nama</th>${Array.from({length:hari},(_,i)=>`<th class="${isMerah(i+1)?'rd':''}">${i+1}<br><small>${nama(i+1)}</small></th>`).join('')}</tr></thead><tbody>`;
   lay.forEach(r=>{
     if(r.t==='g'){ html+=`<tr class="gg-g"><td colspan="${hari+1}">${r.text}</td></tr>`; return; }
-    if(r.studio){ html+=r.studioDay1?`<tr><td class="gn">${r.nama}</td><td class="gc-${r.studioDay1}">${r.studioDay1}</td><td colspan="${hari-1}" class="gg-st">${r.studio}</td></tr>`:`<tr><td class="gn">${r.nama}</td><td colspan="${hari}" class="gg-st">${r.studio}</td></tr>`; return; }
-    html+=`<tr><td class="gn">${r.nama}</td>`+r.kode.map((k,i)=>`<td class="gc-${k}${gen.edited.has(r.nama+'|'+(i+1))?' ed':''}" onclick="genCell('${r.nama.replace(/'/g,"\\'")}',${i+1})">${k}</td>`).join('')+'</tr>';
+    const nmEsc=r.nama.replace(/'/g,"\\'"), tdNama=`<td class="gn gn-sw${gen.pick===r.nama?' gn-sel':''}" title="Klik untuk tukar" onclick="genPick('${nmEsc}')">${r.nama}</td>`;
+    if(r.studio){ html+=r.studioDay1?`<tr>${tdNama}<td class="gc-${r.studioDay1}" onclick="genCell('${nmEsc}',1)">${r.studioDay1}</td><td colspan="${hari-1}" class="gg-st">${r.studio}</td></tr>`:`<tr>${tdNama}<td colspan="${hari}" class="gg-st">${r.studio}</td></tr>`; return; }
+    html+=`<tr>${tdNama}`+r.kode.map((k,i)=>`<td class="gc-${k}${gen.edited.has(r.nama+'|'+(i+1))?' ed':''}" onclick="genCell('${r.nama.replace(/'/g,"\\'")}',${i+1})">${k}</td>`).join('')+'</tr>';
   });
   ['P','S','M'].forEach(k=>{ html+=`<tr class="gg-sum"><td class="gn">Jumlah ${k}</td>`+Array.from({length:hari},(_,i)=>`<td>${Object.keys(h.jadwal).filter(n=>h.jadwal[n][i+1]===k).length+(i===0&&h.studioDay1?Object.values(h.studioDay1).filter(v=>v===k).length:0)}</td>`).join('')+'</tr>'; });
   html+='</tbody></table></div>';
   const verified=gen.verified===true;
   html+=`<div class="gen-act"><button class="xbtn gen-go" ${verified&&!gen.busy?'':'disabled'} onclick="genPublish(false)">✔ ACC & terbitkan ke spreadsheet</button><button class="xbtn" onclick="gen.seed='';genRun()">🎲 Acak ulang (seed baru)</button><button class="xbtn" onclick="genReset()">↺ Kembalikan hasil generate</button><button class="xbtn" onclick="genExcel()">⬇ Unduh Excel</button>${verified?'':'<span class="note" style="margin:0">Mode pratinjau — login admin diperlukan untuk menerbitkan.</span>'}</div>`;
-  if(gen.msg) html+=gen.msg.ok?`<div class="gen-ok">✅ Jadwal ${gen.msg.tab} berhasil diterbitkan dan sudah terbaca web. <a href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${gen.msg.gid}" target="_blank" rel="noopener">Buka tab di spreadsheet</a> · <a href="${pdfExportUrl(gen.msg.gid)}" target="_blank" rel="noopener">Unduh PDF</a> · Excel: tombol <b>Unduh Excel</b> di atas atau File → Download di spreadsheet</div>`:`<div class="gen-warn">❌ Gagal: ${gen.msg.text}</div>`;
+  if(gen.msg) html+=gen.msg.ok?`<div class="gen-ok">✅ Jadwal ${gen.msg.tab} berhasil diterbitkan dan sudah terbaca web. <button class="xbtn" onclick="lis.y=${gen.res.y};lis.m=${gen.res.m};lis.res=null;lis.msg=null;gen.tab='listrik';renderGen()">⚡ Lanjut: buat jadwal listrik</button> <a href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${gen.msg.gid}" target="_blank" rel="noopener">Buka tab di spreadsheet</a> · <a href="${pdfExportUrl(gen.msg.gid)}" target="_blank" rel="noopener">Unduh PDF</a> · Excel: tombol <b>Unduh Excel</b> di atas atau File → Download di spreadsheet</div>`:`<div class="gen-warn">❌ Gagal: ${gen.msg.text}</div>`;
   return html;
 }
 function renderGen(){
@@ -2251,7 +2308,10 @@ function renderGen(){
     return;
   }
   const ys=[]; for(let y=2026;y<=2032;y++) ys.push(y);
-  root.innerHTML=(cfg?`<div class="gen-bar">Masuk sebagai <b>${gen.email}</b> <button class="xbtn" onclick="genLogout('manual')">Keluar</button> <span class="note" style="margin:0">Logout otomatis setelah 15 menit tanpa aktivitas.</span></div>`:`<div class="gen-warn">Login Google belum dikonfigurasi (GOOGLE_CLIENT_ID / ADMIN_API_URL). Halaman ini hanya bisa dipakai untuk pratinjau.</div>`)+
+  const tabs=`<div class="tabs gen-tabs">${[['tx','📡 Transmisi'],['listrik','⚡ Listrik']].map(([k,l])=>`<button class="tab${gen.tab===k?' active':''}" onclick="gen.tab='${k}';renderGen()">${l}</button>`).join('')}</div>`;
+  const bar=(cfg?`<div class="gen-bar">Masuk sebagai <b>${gen.email}</b> <button class="xbtn" onclick="genLogout('manual')">Keluar</button> <span class="note" style="margin:0">Logout otomatis setelah 15 menit tanpa aktivitas.</span></div>`:`<div class="gen-warn">Login Google belum dikonfigurasi (GOOGLE_CLIENT_ID / ADMIN_API_URL). Halaman ini hanya bisa dipakai untuk pratinjau.</div>`);
+  if(gen.tab==='listrik'){ root.innerHTML=bar+tabs+lisPanelHTML(); return; }
+  root.innerHTML=bar+tabs+
     `<div class="tools"><select class="inp sel" onchange="gen.y=+this.value">${ys.map(y=>`<option${y===gen.y?' selected':''}>${y}</option>`).join('')}</select>
     <select class="inp sel" onchange="gen.m=+this.value">${MONTHS_ID.map((n,i)=>i?`<option value="${i}"${i===gen.m?' selected':''}>${n}</option>`:'').join('')}</select>
     <input class="inp" style="min-width:0;width:130px" placeholder="Seed (kosong = acak)" value="${gen.seed}" onchange="gen.seed=this.value">
@@ -2260,7 +2320,23 @@ function renderGen(){
 /* ---- Unduh Excel dari pratinjau (ExcelJS, tata letak sama dengan tab spreadsheet) ---- */
 function genColL(n){let s='';while(n>0){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26);}return s;}
 async function genExcel(){
-  const h=gen.res; if(!h){alert('Generate jadwal dulu.');return;}
+  if(!gen.res){alert('Generate jadwal dulu.');return;}
+  return buatExcel(gen.res,null,genNotes(gen.res));
+}
+/* ExcelJS menulis satu nama "Print_Area" per area; Excel menolak nama ganda, jadi digabung dipisah koma. */
+async function satukanAreaCetak(buf){
+  if(!window.JSZip) await new Promise((ok,err)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';sc.onload=ok;sc.onerror=()=>err(new Error('x'));document.head.appendChild(sc);});
+  const zip=await JSZip.loadAsync(buf), f='xl/workbook.xml';
+  let xml=await zip.file(f).async('string');
+  const re=/<definedName name="_xlnm\.Print_Area"[^>]*>([^<]*)<\/definedName>/g, semua=[...xml.matchAll(re)];
+  if(!semua.length) return buf;
+  const area=semua.map(m=>m[1].replace(/\$?([A-Z]+)\$?(\d+)/g,(_,c,r)=>'$'+c+'$'+r)).join(',');
+  let i=0;
+  xml=xml.replace(re,()=>i++?'':`<definedName name="_xlnm.Print_Area" localSheetId="0">${area}</definedName>`);
+  zip.file(f,xml);
+  return zip.generateAsync({type:'uint8array',compression:'DEFLATE'});
+}
+async function buatExcel(h,L,cat){
   if(!window.ExcelJS){
     try{ await new Promise((ok,err)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';sc.onload=ok;sc.onerror=()=>err(new Error('x'));document.head.appendChild(sc);}); }
     catch(e){ alert('Library Excel gagal dimuat (cek koneksi internet).'); return; }
@@ -2268,7 +2344,7 @@ async function genExcel(){
   const rows=genLayout(h), n=rows.length, hari=h.hari, FIRST=5, LAST=FIRST+n-1, DATE0=3, LD=DATE0+hari-1, REKAP=DATE0+hari+1;
   const cM=REKAP+1,cP=REKAP+2,cS=REKAP+3,cL=REKAP+4,cDL=REKAP+5,cC=REKAP+6,cTot=REKAP+7,cKet=REKAP+8, COUNT=cKet+2;
   const wb=new ExcelJS.Workbook(); wb.calcProperties.fullCalcOnLoad=true;
-  const ws=wb.addWorksheet('Jadwal Shift',{views:[{state:'frozen',xSplit:2,ySplit:4}],pageSetup:{orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0}});
+  const ws=wb.addWorksheet('Jadwal Shift',{views:[{state:'frozen',xSplit:2,ySplit:4}],pageSetup:{orientation:'landscape',paperSize:9,fitToPage:false,margins:{left:.25,right:.25,top:.4,bottom:.4,header:0,footer:0}}});
   const FONT={name:'Calibri',size:11}, MED={style:'medium'}, BRD={top:MED,left:MED,bottom:MED,right:MED};
   const CEN={horizontal:'center',vertical:'middle'};
   const put=(r,c,v,o={})=>{const cell=ws.getCell(r,c);cell.value=(typeof v==='string'&&v[0]==='=')?{formula:v.slice(1)}:v;
@@ -2331,19 +2407,445 @@ async function genExcel(){
   const r0=LAST+2, ket=[['KET :',''],['P',': DINAS PAGI / SHIFT 1'],['S',': DINAS SIANG / SHIFT 2'],['M',': DINAS MALAM / SHIFT 3'],['L',': LIBUR'],['DL',': DINAS LUAR'],['C',': CUTI']];
   ket.forEach((k,i)=>{put(r0+i,REKAP,k[0],{font:{bold:true}}); if(k[1]) put(r0+i,REKAP+1,k[1]);});
   const rc=r0+ket.length+1; put(rc,REKAP,'Seed generate: '+h.seed,{font:{size:9,color:{argb:'FF808080'}}});
-  const cat=h.catatan.concat(gen.edited.size?[`Ada ${gen.edited.size} sel diedit manual setelah generate.`]:[]);
-  if(cat.length){ put(rc+1,REKAP,'CATATAN :',{font:{bold:true}}); cat.forEach((t,i)=>put(rc+2+i,REKAP,'- '+t)); }
+  if(cat.length){ put(rc+1,REKAP,'CATATAN :',{font:{bold:true}}); cat.forEach((t,i)=>{const r=rc+2+i; put(r,REKAP,'- '+t,{al:{vertical:'top',wrapText:true}}); merge(r,REKAP,r,COUNT+4); ws.getRow(r).height=15*Math.max(1,Math.ceil((t.length+2)/75));}); }
   const now=new Date(), tgl=now.getDate()+' '+MONTHS_ID[now.getMonth()+1].toUpperCase()+' '+now.getFullYear();
   [[0,'Mengetahui, :'],[1,'KETUA TIM PERENCANA, PENGENDALIAN'],[2,'DAN PENGEMBANGAN TEKNIK'],[6,'ABDUR RAHMAN, S. Si'],[7,'NIP : 199608092020121004']].forEach(([o,t])=>put(r0+o,2,t));
   const mid=Math.min(22,LD);
   [[0,'PALEMBANG, '+tgl],[1,'KETUA TIM TRANSMISI DAN MULTIPLEXING'],[6,'AGIL YURENDI'],[7,'NIP : 199506092020121003']].forEach(([o,t])=>put(r0+o,mid,t));
-  const buf=await wb.xlsx.writeBuffer();
+  /* ===== halaman 3: listrik ===== */
+  const areas=[`A1:${genColL(LD)}${r0+7}`, `${genColL(REKAP)}1:${genColL(COUNT+4)}${Math.max(FIRST+hari-1,rc+(cat.length?cat.length+1:0))}`];
+  const barisPx=(a,b)=>{let t=0;for(let r=a;r<=b;r++) t+=(ws.getRow(r).height||15)*96/72;return t;};
+  const kolomPx=(a,b)=>{let t=0;for(let c=a;c<=b;c++) t+=(ws.getColumn(c).width||8.43)*7+5;return t;};
+  const ukuran=[[kolomPx(1,LD),barisPx(1,r0+7)],[kolomPx(REKAP,COUNT+4),barisPx(1,Math.max(FIRST+hari-1,rc+(cat.length?cat.length+1:0)))]];
+  if(L){
+    const s=Math.max(ws.rowCount,r0+7)+3, H=s+1, P1=s+5, PN=P1+L.rows.length-1, J=PN+1, RH=J+5, R1=RH+1, RN=R1+L.rows.length-1;
+    put(s,2,'JADWAL SHIFT LISTRIK — '+MONTHS_ID[h.m].toUpperCase()+' '+h.y,{font:{bold:true,size:13}}); merge(s,2,s,LD);
+    put(H,1,'No',{al:CEN,b:1}); merge(H,1,H+3,1); put(H,2,'Nama',{al:CEN,b:1}); merge(H,2,H+3,2);
+    put(H,DATE0,'TANGGAL',{al:CEN,b:1}); merge(H,DATE0,H,LD); put(H+2,DATE0,'HARI',{al:CEN,b:1}); merge(H+2,DATE0,H+2,LD);
+    for(let d=1;d<=hari;d++){
+      const red=h.merah.has(d)||[0,6].includes(new Date(h.y,h.m-1,d).getDay())?{color:{argb:'FFFF0000'}}:{};
+      put(H+1,DATE0+d-1,d,{al:CEN,b:1,font:red}); put(H+3,DATE0+d-1,HARI_3[new Date(h.y,h.m-1,d).getDay()],{al:CEN,b:1,font:red});
+    }
+    const barisTx={}; rows.forEach((it,i)=>{if(it.t==='p') barisTx[it.nama]=FIRST+i;});
+    const sel=(r,c,k,tetap,v)=>{let w=WARNA[k]; if(k==='S') w=[tetap?'BDD7EE':'FFD966'];
+      put(r,c,v===undefined?k:v,{al:CEN,b:1,fill:w?w[0]:null,font:w?{color:w[1]?{argb:w[1]}:undefined,bold:!!w[2]}:{}});};
+    L.rows.forEach((it,i)=>{
+      const r=P1+i, src=it.peran==='tx'?barisTx[it.nama]:null;
+      put(r,1,i+1,{al:CEN,b:1}); ws.getCell(r,1).numFmt='0"."'; put(r,2,it.nama,{b:1});
+      if(it.studio){
+        const c0=it.day1?DATE0+1:DATE0;
+        if(it.day1) sel(r,DATE0,it.day1,false,src?`=${genColL(DATE0)}${src}`:undefined);
+        put(r,c0,it.studio,{font:{bold:true},fill:'A5DDD5',al:CEN}); merge(r,c0,r,LD);
+        for(let c=c0;c<=LD;c++) ws.getCell(r,c).border=BRD;
+      } else it.kode.forEach((k,j)=>sel(r,DATE0+j,k,it.peran==='tetap',src?`=${genColL(DATE0+j)}${src}`:undefined));
+    });
+    ['P','S','M','P+M'].forEach((k,i)=>{
+      const r=J+i; put(r,1,'',{b:1}); put(r,2,'Jumlah '+k,{b:1,font:{bold:true}});
+      for(let d=1;d<=hari;d++){const c=genColL(DATE0+d-1);
+        put(r,DATE0+d-1,k==='P+M'?`=${c}${J}+${c}${J+2}`:`=COUNTIF(${c}${P1}:${c}${PN},"${k}")`,{al:CEN,b:1});}
+    });
+    const kepala=(r,c1,c2,t)=>{put(r,c1,t,{al:CEN,b:1,font:{bold:true}}); if(c2>c1) merge(r,c1,r,c2); for(let c=c1;c<=c2;c++) ws.getCell(r,c).border=BRD;};
+    kepala(RH,1,1,'No'); kepala(RH,2,2,'Nama'); ['M','P','S','L','DL','C'].forEach((t,i)=>kepala(RH,3+i,3+i,t)); kepala(RH,9,10,'Total'); kepala(RH,11,18,'Keterangan');
+    L.rows.forEach((it,i)=>{
+      const r=R1+i, p=P1+i, rg=`${genColL(DATE0)}${p}:${genColL(LD)}${p}`;
+      put(r,1,i+1,{al:CEN,b:1}); ws.getCell(r,1).numFmt='0"."'; put(r,2,it.nama,{b:1});
+      ['M','P','S','L','DL','C'].forEach((k,j)=>put(r,3+j,it.studio&&!it.day1?'-':`=COUNTIF(${rg},"${k}")`,{al:CEN,b:1}));
+      kepala(r,9,10,it.studio&&!it.day1?'-':`=C${r}+D${r}+E${r}+G${r}`); kepala(r,11,18,it.ket);
+    });
+    ket.forEach((k,i)=>{put(RH+i,22,k[0],{font:{bold:true}}); if(k[1]) put(RH+i,24,k[1]);});
+    const T=Math.max(RN,RH+ket.length-1)+2;
+    [[0,'Mengetahui, :'],[1,'KETUA TIM PERENCANA, PENGENDALIAN'],[2,'DAN PENGEMBANGAN TEKNIK'],[6,'ABDUR RAHMAN, S. Si'],[7,'NIP : 199608092020121004']].forEach(([o,t])=>put(T+o,2,t));
+    [[0,'PALEMBANG, '+tgl],[1,'KETUA TIM TRANSMISI DAN MULTIPLEXING'],[6,'AGIL YURENDI'],[7,'NIP : 199506092020121003']].forEach(([o,t])=>put(T+o,mid,t));
+    areas.push(`A${s}:${genColL(LD)}${T+7}`); ukuran.push([kolomPx(1,LD),barisPx(s,T+7)]);
+  }
+  /* tiap area cetak = 1 halaman A4 landscape */
+  ws.pageSetup.printArea=areas.join('&&');
+  ws.pageSetup.scale=Math.floor(Math.min(...ukuran.map(([w,t])=>Math.min(1074/w,715/t)))*96);
+  let buf=await wb.xlsx.writeBuffer();
+  try{ buf=await satukanAreaCetak(buf); }
+  catch(e){ alert('Library Excel gagal dimuat (cek koneksi internet).'); return; }
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-  a.download=`JADWAL_DINAS_TX_${MONTHS_ID[h.m].toUpperCase()}_${h.y}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  a.download=`JADWAL_DINAS_${L?'':'TX_'}${MONTHS_ID[h.m].toUpperCase()}_${h.y}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
 }
 
 function pdfExportUrl(gid){
   return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=pdf&gid=${gid}&size=A4&portrait=false&fitw=true&gridlines=false&printtitle=false&sheetnames=false&pagenumbers=false&top_margin=0.3&bottom_margin=0.3&left_margin=0.3&right_margin=0.3`;
+}
+
+/* ===================== TUKAR PEGAWAI (pratinjau jadwal transmisi) ===================== */
+function genKel(h){
+  const kel={};
+  h.tetap.forEach(n=>kel[n]='S Tetap'+(h.sensab.includes(n)?' (Sen-Sab)':''));
+  Object.keys(h.studio).forEach(n=>kel[n]='Studio - '+GEN_PERAN[h.studio[n]]);
+  Object.keys(h.tim).forEach(t=>h.tim[t][1].forEach(n=>kel[n]=t));
+  return kel;
+}
+const GEN_STATE=['jadwal','tim','studio','studioDay1','tetap','sensab'];
+function genSnapshot(){
+  const h=gen.res, o={edited:[...gen.edited],swaps:[...gen.swaps]};
+  GEN_STATE.forEach(k=>o[k]=JSON.parse(JSON.stringify(h[k])));
+  gen.hist.push(o);
+}
+function genUndo(){
+  const h=gen.res, o=gen.hist.pop(); if(!h||!o) return;
+  GEN_STATE.forEach(k=>h[k]=o[k]); gen.edited=new Set(o.edited); gen.swaps=o.swaps; gen.pick='';
+  h.kel=genKel(h); h.val=genValidasi(h); renderGen();
+}
+function genResetState(){ gen.edited=new Set(); gen.swaps=[]; gen.hist=[]; gen.pick=''; gen.swapA=''; gen.swapB=''; gen.swapDay=0; }
+function genNotes(h){
+  return h.catatan.concat(gen.swaps.length?[`Tukar pegawai: ${gen.swaps.join('; ')}.`]:[]).concat(gen.edited.size?[`Ada ${gen.edited.size} sel diedit manual setelah generate.`]:[]);
+}
+function genPick(n){
+  if(!gen.res) return;
+  if(!gen.pick){ gen.pick=n; toast(`Dipilih: ${n}. Klik nama kedua untuk menukar jadwal sebulan penuh.`); }
+  else if(gen.pick===n){ gen.pick=''; toast('Pilihan dibatalkan.'); }
+  else { const a=gen.pick; gen.pick=''; genSwap(a,n,0); return; }
+  renderGen();
+}
+function genSwapBtn(){
+  if(!gen.swapA||!gen.swapB){ toast('Pilih Pegawai A dan Pegawai B dulu.'); return; }
+  genSwap(gen.swapA,gen.swapB,+gen.swapDay||0);
+}
+function genSwap(a,b,day){
+  const h=gen.res; if(!h) return;
+  if(a===b){ toast('Pilih dua pegawai yang berbeda.'); return; }
+  const tukarNama=x=>x===a?b:(x===b?a:x);
+  if(day>0){
+    const baca=n=>h.studio[n]?(day===1?h.studioDay1[n]:undefined):h.jadwal[n][day];
+    const va=baca(a), vb=baca(b);
+    if(!va||!vb){ toast('Pegawai studio tidak punya kode per tanggal. Pakai pilihan "Sebulan penuh".',5000); return; }
+    if(va===vb){ toast(`Kode tanggal ${day} keduanya sama (${va}), tidak ada yang berubah.`); return; }
+    genSnapshot();
+    const tulis=(n,v)=>{ if(h.studio[n]) h.studioDay1[n]=v; else h.jadwal[n][day]=v; gen.edited.add(n+'|'+day); };
+    tulis(a,vb); tulis(b,va);
+    gen.swaps.push(`${a} ↔ ${b} (tanggal ${day})`);
+  } else {
+    const timA=Object.keys(h.tim).find(t=>h.tim[t][1].includes(a));
+    if(timA&&h.tim[timA][1].includes(b)){ toast('Keduanya satu tim, jadwalnya sudah sama.'); return; }
+    genSnapshot();
+    ['jadwal','studio','studioDay1'].forEach(k=>{
+      const va=h[k][a], vb=h[k][b];
+      if(vb===undefined) delete h[k][a]; else h[k][a]=vb;
+      if(va===undefined) delete h[k][b]; else h[k][b]=va;
+    });
+    Object.keys(h.tim).forEach(t=>h.tim[t][1]=h.tim[t][1].map(tukarNama));
+    h.tetap=h.tetap.map(tukarNama); h.sensab=h.sensab.map(tukarNama);
+    gen.edited=new Set([...gen.edited].map(k=>{const [n,d]=k.split('|'); return tukarNama(n)+'|'+d;}));
+    gen.swaps.push(`${a} ↔ ${b}`);
+  }
+  gen.swapA=''; gen.swapB=''; gen.pick='';
+  h.kel=genKel(h); h.val=genValidasi(h);
+  toast(`Ditukar: ${a} ↔ ${b}`); renderGen();
+}
+
+/* ===================== JADWAL SHIFT LISTRIK ===================== */
+const LIS={
+  TETAP:['Saleh Alkabiir','M. Edison, S.Sos'],                              // S Senin-Jumat, libur Sabtu/Minggu/tanggal merah/cuti bersama
+  TX:['Dewantara','M. Amin Fauzan','Belbi Candra','M. Bagoes Irwandi'],     // mengikuti jadwal transmisi persis
+  ISI:['Riyan Kurniawan','Muhammad Rifki'],                                 // mengisi shift yang tidak diisi 4 nama di atas
+};
+const LIS_NAMA=LIS.TETAP.concat(LIS.TX,LIS.ISI);
+const lis={y:0,m:0,seed:'',res:null,busy:false,msg:null,err:''};
+
+function lisDefaultPeriod(){
+  if(lis.y) return;
+  const keys=AVAIL.filter(k=>ALL_SCH[k]&&ALL_SCH[k].src==='sheet');
+  const now=new Date(), skrg=now.getFullYear()*12+now.getMonth()+1;
+  const idx=k=>{const [y,m]=k.split('-').map(Number); return y*12+m;};
+  const k=keys.find(k=>idx(k)>=skrg&&!ALL_SCH[k].listrik)||keys[keys.length-1];
+  const [y,m]=k?k.split('-').map(Number):[now.getFullYear(),now.getMonth()+1];
+  lis.y=y; lis.m=m;
+}
+/* posisi putaran (0=M di tgl 1, 1=P, 2=S, 3=L) dibaca dari jadwal yang sudah terbit */
+function ringPos(arr,hari){
+  let best=-1, skor=0, n=0;
+  for(let d=2;d<=hari;d++) if(GEN_RING.includes(arr[d])) n++;
+  for(let k=0;k<4;k++){
+    let c=0; for(let d=2;d<=hari;d++) if(arr[d]===GEN_RING[(d-1+k)%4]) c++;
+    if(c>skor){skor=c;best=k;}
+  }
+  return skor>n/2?best:-1;
+}
+function lisBuild(y,m,seed){
+  const key=getKey(y,m), sch=ALL_SCH[key];
+  if(!sch||sch.src!=='sheet') throw new Error(`Jadwal transmisi ${MONTHS_ID[m]} ${y} belum ada di spreadsheet. Terbitkan jadwal transmisinya dulu.`);
+  const rng=genRng(`listrik-${seed}-${y}-${m}`), hari=sch.ndays, merah=genMerah(y,m), catatan=[], rows=[];
+
+  const kantor=[];
+  for(let d=1;d<=hari;d++){ const wd=new Date(y,m-1,d).getDay(); kantor.push(wd>=1&&wd<=5&&!merah.has(d)?'S':'L'); }
+  LIS.TETAP.forEach(n=>rows.push({nama:n,peran:'tetap',ket:'Listrik (Senin-Jumat)',kode:kantor.slice()}));
+
+  const posisi=[];
+  LIS.TX.forEach(n=>{
+    const a=sch.data[n];
+    if(!a){ catatan.push(`${n} tidak ditemukan di jadwal transmisi ${MONTHS_ID[m]}, tidak dimasukkan.`); return; }
+    if(sch.roles&&sch.roles[n]){
+      const role=sch.roles[n], label=role==='Kamera'?'CAMERA':role==='CG'?'CG':'EDITOR / VTR';
+      rows.push({nama:n,peran:'tx',ket:'Studio - '+role,studio:label,day1:a[1]&&a[1]!=='ST'?a[1]:''});
+      catatan.push(`${n} bertugas di studio (${role}), tidak masuk shift transmisi maupun listrik.`);
+      return;
+    }
+    rows.push({nama:n,peran:'tx',ket:'Transmisi + Listrik',kode:Array.from({length:hari},(_,i)=>a[i+1]||'')});
+    const p=ringPos(a,hari);
+    if(p<0) catatan.push(`Pola putaran ${n} tidak terbaca (banyak diedit), periksa pratinjau.`); else posisi.push(p);
+  });
+
+  /* posisi kosong untuk Riyan & Rifki */
+  const isi=p=>posisi.filter(x=>x===p).length;
+  const urut=rng.shuffle([0,1,2,3]).sort((a,b)=>isi(a)-isi(b));
+  const pilih=urut.slice(0,2);
+
+  /* Riyan & Rifki: putaran M-P-S-L di posisi yang paling kosong; tanggal yang masih bolong
+     (tanggal 1, tukar shift manual, cuti, DL) disesuaikan mengikuti jadwal transmisi. */
+  if(rng.random()<0.5) pilih.reverse();
+  const dasar=pilih.map(p=>Array.from({length:hari},(_,d)=>GEN_RING[(d+p)%4]));
+  const tx=rows.filter(r=>r.peran==='tx');
+  const isiKode=lisIsi(rng,hari,dasar,d=>new Set(tx.map(r=>r.kode?r.kode[d]:(d===0?r.day1:''))));
+  LIS.ISI.forEach((n,i)=>rows.push({nama:n,peran:'isi',ket:'Listrik (shift)',kode:isiKode[i]}));
+  const beda=[];
+  LIS.ISI.forEach((n,i)=>isiKode[i].forEach((k,d)=>{ if(k!==dasar[i][d]) beda.push(`${n} tgl ${d+1} = ${k}`); }));
+  if(beda.length) catatan.push(`Disesuaikan dari putaran agar tidak ada shift kosong: ${beda.join(', ')}.`);
+
+  const h={y,m,key,seed,hari,merah,rows,catatan,sidik:lisSidik(key)};
+  h.val=lisValidasi(h);
+  return h;
+}
+/* Pasangan kode terbaik (Riyan, Rifki) untuk seluruh bulan: tak ada shift kosong > tak dobel > sesedikit
+   mungkin keluar dari putaran. Aturan wajib: setelah M harus P (di dalam bulan). */
+function lisIsi(rng,hari,dasar,tertutup){
+  const pas=[]; GEN_RING.forEach(a=>GEN_RING.forEach(b=>pas.push([a,b])));
+  let biaya=null; const jejak=[];
+  for(let d=0;d<hari;d++){
+    const ada=tertutup(d), baru=[], dari=[];
+    pas.forEach(([a,b],j)=>{
+      const c=['M','P','S'].filter(k=>!ada.has(k)&&a!==k&&b!==k).length*1000+(a===b&&a!=='L'?100:0)
+        +(a!==dasar[0][d]?10:0)+(b!==dasar[1][d]?10:0)+rng.random();
+      let min=d?Infinity:0, asal=-1;
+      if(d) pas.forEach(([x,y],i)=>{ if((x==='M'&&a!=='P')||(y==='M'&&b!=='P')) return; if(biaya[i]<min){min=biaya[i];asal=i;} });
+      baru[j]=min+c; dari[j]=asal;
+    });
+    biaya=baru; jejak.push(dari);
+  }
+  let j=biaya.indexOf(Math.min(...biaya)); const out=[[],[]];
+  for(let d=hari-1;d>=0;d--){ out[0][d]=pas[j][0]; out[1][d]=pas[j][1]; j=jejak[d][j]; }
+  return out;
+}
+/* sidik jadwal transmisi 4 nama, untuk mendeteksi perubahan di spreadsheet */
+function lisSidik(key){
+  const s=ALL_SCH[key]; return s?JSON.stringify(LIS.TX.map(n=>[s.data[n]||null,(s.roles||{})[n]||''])):'';
+}
+/* baca ulang bulan itu dari spreadsheet agar perubahan manual ikut terbaca */
+async function lisSegarkan(key){
+  const s=ALL_SCH[key];
+  if(s&&s.tab){ if(!await loadSheetMonth(key,s.tab)) throw new Error('Gagal membaca spreadsheet terbaru. Cek koneksi lalu coba lagi.'); }
+  else await loadAllSheets();
+}
+function lisValidasi(h){
+  const out=[], cek=(t,ok,det)=>out.push([ok,t+(det?' - '+det:'')]);
+  const ringkas=a=>a.slice(0,6).join(', ')+(a.length>6?` (+${a.length-6} lagi)`:'');
+  const petugas=h.rows.filter(r=>r.peran!=='tetap'&&r.kode);
+  const kosong=[];
+  for(let d=0;d<h.hari;d++) ['M','P','S'].forEach(k=>{ if(!petugas.some(r=>r.kode[d]===k)) kosong.push(`tgl ${d+1} (${k})`); });
+  cek('Shift M, P, S selalu ada petugas listrik shift',!kosong.length,ringkas(kosong));
+  const lg=[]; petugas.forEach(r=>{for(let d=0;d<h.hari-1;d++) if(r.kode[d]==='M'&&r.kode[d+1]!=='P') lg.push(`${r.nama} tgl ${d+1}`);});
+  cek('Setiap M disambung P',!lg.length,ringkas(lg));
+  const [a,b]=LIS.ISI.map(n=>h.rows.find(r=>r.nama===n));
+  const dobel=[]; for(let d=0;d<h.hari;d++) if(a.kode[d]===b.kode[d]&&a.kode[d]!=='L') dobel.push('tgl '+(d+1));
+  cek('Riyan dan Rifki tidak di shift yang sama',!dobel.length,ringkas(dobel));
+  return out;
+}
+async function lisRun(){
+  if(lis.busy) return;
+  lis.err=''; lis.msg=null; lis.busy=true; renderGen();
+  try{
+    await lisSegarkan(getKey(lis.y,lis.m));
+    const seed=String(lis.seed).trim()===''?genRandSeed():+lis.seed; lis.seed=seed;
+    lis.res=lisBuild(lis.y,lis.m,seed);
+  }catch(e){ lis.res=null; lis.err=e.message; }
+  lis.busy=false; renderAll();
+}
+function lisCell(i,d){
+  const h=lis.res; if(!h) return; const r=h.rows[i]; if(!r||r.peran==='tx') return;
+  r.kode[d]=GEN_CODES[(GEN_CODES.indexOf(r.kode[d])+1)%GEN_CODES.length];
+  h.val=lisValidasi(h); renderGen();
+}
+function lisSwapIsi(){
+  const h=lis.res; if(!h) return;
+  const [a,b]=LIS.ISI.map(n=>h.rows.find(r=>r.nama===n));
+  [a.kode,b.kode]=[b.kode,a.kode];
+  h.val=lisValidasi(h); toast('Jadwal Riyan dan Rifki ditukar.'); renderGen();
+}
+async function lisPublish(overwrite){
+  const h=lis.res; if(!h||lis.busy) return;
+  if(!overwrite){
+    const gagal=h.val.filter(v=>!v[0]).length;
+    if(!confirm((gagal?`Ada ${gagal} aturan yang belum terpenuhi.\n\n`:'')+`Terbitkan jadwal listrik ${MONTHS_ID[h.m]} ${h.y}? Akan ditempel di bawah jadwal transmisi pada tab yang sama.`)) return;
+  }
+  lis.busy=true; lis.msg=null; renderGen();
+  try{
+    await lisSegarkan(h.key);
+    if(lisSidik(h.key)!==h.sidik){ lis.res=null; throw new Error('Jadwal transmisi di spreadsheet berubah sejak di-generate. Tekan "Generate Listrik" lagi.'); }
+    const rows=h.rows.map(r=>({nama:r.nama,ket:r.ket,ikut:r.peran==='tx',tetap:r.peran==='tetap',studio:r.studio||'',studioDay1:r.day1||'',kode:r.kode||[]}));
+    const r=await genApi('publishListrik',{year:h.y,month:h.m,hari:h.hari,seed:h.seed,merah:[...h.merah],catatan:h.catatan,overwrite:!!overwrite,rows});
+    if(!r.ok&&r.code==='EXISTS'){ lis.busy=false; if(confirm(`${r.error}\nGanti dengan hasil yang baru? Jadwal transmisi tidak diubah.`)) return lisPublish(true); renderGen(); return; }
+    if(!r.ok) throw new Error(/Aksi tidak dikenal/.test(r.error)?'Code.gs di Apps Script masih versi lama. Tempel Code.gs yang baru lalu Deploy > New version.':r.error);
+    lis.msg={ok:true,tab:r.tab,gid:r.gid};
+    await loadAllSheets(); sortAvail();
+  }catch(e){
+    lis.msg={ok:false,text:e.message};
+    if(/login|kedaluwarsa|token/i.test(e.message)){ lis.busy=false; genLogout('expired'); return; }
+  }
+  lis.busy=false; renderAll();
+}
+/* jadwal yang sudah terbit di spreadsheet -> bentuk yang sama dengan hasil generate */
+function txDariSheet(key){
+  const sch=ALL_SCH[key], [y,m]=key.split('-').map(Number), hari=sch.ndays;
+  const h={y,m,hari,merah:genMerah(y,m),seed:'-',catatan:[],jadwal:{},studio:{},studioDay1:{},tetap:[],sensab:[],tim:{'Tim 1':['',[]],'Tim 2':['',[]],'Tim 3':['',[]],'Tim 4':['',[]]}};
+  const lain=[];
+  Object.keys(sch.data).forEach(n=>{
+    if(EXCLUDE_EMP.has(n)) return;
+    const a=sch.data[n];
+    if(sch.roles&&sch.roles[n]){ h.studio[n]=sch.roles[n]==='Kamera'?'CAM':sch.roles[n]==='CG'?'CG':'ED'; if(a[1]&&a[1]!=='ST') h.studioDay1[n]=a[1]; return; }
+    h.jadwal[n]={}; for(let d=1;d<=hari;d++) h.jadwal[n][d]=a[d]||'';
+    if(GEN.S_SENJUM.includes(n)||GEN.S_SENSAB.includes(n)){ h.tetap.push(n); if(GEN.S_SENSAB.includes(n)) h.sensab.push(n); return; }
+    const p=ringPos(a,hari); if(p<0) lain.push(n); else h.tim['Tim '+(p+1)][1].push(n);
+  });
+  if(lain.length) h.tim['Lainnya']=['',lain];
+  h.kel=genKel(h);
+  return h;
+}
+function listrikDariSheet(key){
+  const sch=ALL_SCH[key]; if(!sch||!sch.listrik) return null;
+  const [y,m]=key.split('-').map(Number), hari=sch.ndays;
+  const rows=LIS_NAMA.filter(n=>sch.listrik[n]).map(n=>{
+    const peran=LIS.TETAP.includes(n)?'tetap':LIS.TX.includes(n)?'tx':'isi';
+    const r=peran==='tx'&&sch.data[n]?{kode:sch.data[n],role:(sch.roles||{})[n]||''}:sch.listrik[n];
+    if(r.role) return {nama:n,peran,ket:'Studio - '+r.role,studio:r.role==='Kamera'?'CAMERA':r.role==='CG'?'CG':'EDITOR / VTR',day1:r.kode[1]!=='ST'?r.kode[1]||'':''};
+    return {nama:n,peran,ket:peran==='tetap'?'Listrik (Senin-Jumat)':peran==='tx'?'Transmisi + Listrik':'Listrik (shift)',kode:Array.from({length:hari},(_,i)=>r.kode[i+1]||'')};
+  });
+  return {y,m,key,hari,merah:genMerah(y,m),rows,catatan:[],seed:'-'};
+}
+function lisTableHTML(h){
+  const nama=d=>HARI_3[new Date(h.y,h.m-1,d).getDay()], isMerah=d=>h.merah.has(d)||[0,6].includes(new Date(h.y,h.m-1,d).getDay());
+  let t=`<div class="tbl-wrap"><table class="gg"><thead><tr><th class="gn">Nama</th>${Array.from({length:h.hari},(_,i)=>`<th class="${isMerah(i+1)?'rd':''}">${i+1}<br><small>${nama(i+1)}</small></th>`).join('')}</tr></thead><tbody>`;
+  h.rows.forEach((r,i)=>{
+    const nm=`<td class="gn">${r.nama}</td>`;
+    if(r.studio){ t+=`<tr>${nm}`+(r.day1?`<td class="gc-${r.day1}">${r.day1}</td><td colspan="${h.hari-1}" class="gg-st">${r.studio}</td>`:`<td colspan="${h.hari}" class="gg-st">${r.studio}</td>`)+'</tr>'; return; }
+    t+=`<tr>${nm}`+r.kode.map((k,d)=>r.peran==='tx'?`<td class="gc-${k} gc-kunci" title="Mengikuti jadwal transmisi">${k}</td>`:`<td class="gc-${k}" onclick="lisCell(${i},${d})">${k}</td>`).join('')+'</tr>';
+  });
+  ['P','S','M'].forEach(k=>{ t+=`<tr class="gg-sum"><td class="gn">Jumlah ${k}</td>`+Array.from({length:h.hari},(_,d)=>`<td>${h.rows.filter(r=>r.kode?r.kode[d]===k:(d===0&&r.day1===k)).length}</td>`).join('')+'</tr>'; });
+  return t+'</tbody></table></div>';
+}
+/* setelah jadwal transmisi diubah manual, apakah listrik yang sudah terbit masih pas? */
+function lisPeriksaTerbit(key){
+  const sch=ALL_SCH[key], L=listrikDariSheet(key), out=[];
+  const lama=LIS.TX.filter(n=>{ const r=sch.listrik[n]; return r&&sch.data[n]&&JSON.stringify(r.kode)!==JSON.stringify(sch.data[n]); });
+  if(lama.length) out.push('baris '+lama.join(', ')+' di blok listrik berbeda');
+  const kosong=[];
+  for(let d=0;d<L.hari;d++) ['M','P','S'].forEach(k=>{ if(!L.rows.some(r=>r.peran!=='tetap'&&r.kode&&r.kode[d]===k)) kosong.push(`tgl ${d+1} (${k})`); });
+  if(kosong.length) out.push('shift kosong '+kosong.slice(0,5).join(', ')+(kosong.length>5?' dst.':''));
+  return out;
+}
+function lisPanelHTML(){
+  lisDefaultPeriod();
+  const ys=[]; for(let y=2026;y<=2032;y++) ys.push(y);
+  const key=getKey(lis.y,lis.m), sch=ALL_SCH[key], terbit=sch&&sch.listrik;
+  let html=`<div class="tools"><select class="inp sel" onchange="lis.y=+this.value;lis.res=null;lis.msg=null;renderGen()">${ys.map(y=>`<option${y===lis.y?' selected':''}>${y}</option>`).join('')}</select>
+    <select class="inp sel" onchange="lis.m=+this.value;lis.res=null;lis.msg=null;renderGen()">${MONTHS_ID.map((n,i)=>i?`<option value="${i}"${i===lis.m?' selected':''}>${n}</option>`:'').join('')}</select>
+    <input class="inp" style="min-width:0;width:130px" placeholder="Seed (kosong = acak)" value="${lis.seed}" onchange="lis.seed=this.value">
+    <button class="xbtn gen-go" onclick="lisRun()" ${lis.busy?'disabled':''}>⚡ Generate Listrik</button>${lis.busy?'<span class="note" style="margin:0">Memproses…</span>':''}</div>`;
+  if(!sch||sch.src!=='sheet') html+=`<div class="gen-warn">Jadwal transmisi ${MONTHS_ID[lis.m]} ${lis.y} belum ada di spreadsheet. Terbitkan dulu dari tab Transmisi.</div>`;
+  else html+=`<div class="note" style="margin:0 0 8px">Sumber: jadwal transmisi ${MONTHS_ID[lis.m]} ${lis.y} yang ada di spreadsheet (tab “${sch.tab}”).</div>`;
+  if(terbit) html+=`<div class="gen-ok">Jadwal listrik bulan ini sudah terbit. <button class="xbtn" onclick="unduhTerbit('xlsx')">⬇ Excel 3 halaman</button> <button class="xbtn" onclick="unduhTerbit('pdf')">⬇ PDF 3 halaman</button></div>`;
+  if(terbit){ const beda=lisPeriksaTerbit(key); if(beda.length) html+=`<div class="gen-warn">⚠️ Jadwal listrik yang terbit tidak cocok lagi dengan jadwal transmisi: ${beda.join('; ')}. Tekan <b>Generate Listrik</b> lalu terbitkan ulang.</div>`; }
+  if(lis.err) return html+`<div class="gen-warn">⚠️ ${lis.err}</div>`;
+  const h=lis.res;
+  if(h){
+    const gagal=h.val.filter(v=>!v[0]).length;
+    html+=`<div class="gen-chips"><span class="gc">Seed <b>${h.seed}</b></span><span class="gc ${gagal?'bad':'good'}">${gagal?gagal+' aturan belum terpenuhi':'Semua aturan terpenuhi'}</span></div>
+      <ul class="gen-val">${h.val.map(([ok,t])=>`<li class="${ok?'ok':'no'}">${ok?'✔':'✘'} ${t}</li>`).join('')}</ul>`;
+    if(h.catatan.length) html+=`<h4>Catatan</h4><ul class="gen-val">${h.catatan.map(c=>`<li>${c}</li>`).join('')}</ul>`;
+    html+=`<h4>Pratinjau jadwal listrik <small class="note" style="margin:0">— klik sel Saleh, Edison, Riyan, atau Rifki untuk mengganti kode. Empat nama lainnya mengikuti jadwal transmisi.</small></h4>`+lisTableHTML(h);
+    html+=`<div class="gen-act"><button class="xbtn gen-go" ${lis.busy?'disabled':''} onclick="lisPublish(false)">✔ ACC & terbitkan listrik</button><button class="xbtn" onclick="lisSwapIsi()">🔁 Tukar Riyan ↔ Rifki</button><button class="xbtn" onclick="lis.seed='';lisRun()">🎲 Acak ulang</button><button class="xbtn" onclick="unduhPratinjau('xlsx')">⬇ Excel 3 halaman</button><button class="xbtn" onclick="unduhPratinjau('pdf')">⬇ PDF 3 halaman</button></div>`;
+  }
+  if(lis.msg) html+=lis.msg.ok?`<div class="gen-ok">✅ Jadwal listrik ditambahkan ke tab ${lis.msg.tab}. <a href="https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${lis.msg.gid}" target="_blank" rel="noopener">Buka tab</a></div>`:`<div class="gen-warn">❌ Gagal: ${lis.msg.text}</div>`;
+  return html;
+}
+function unduh(jenis,tx,lst,cat){ return jenis==='xlsx'?buatExcel(tx,lst,cat):buatPDF(tx,lst); }
+function unduhTerbit(jenis){ const k=getKey(lis.y,lis.m); unduh(jenis,txDariSheet(k),listrikDariSheet(k),[]); }
+function unduhPratinjau(jenis){ const h=lis.res; if(h) unduh(jenis,txDariSheet(h.key),h,[]); }
+
+/* ---- PDF 3 halaman: (1) jadwal transmisi, (2) rekap & count, (3) listrik ---- */
+function buatPDF(h,L){
+  if(!window.jspdf){ alert('Library PDF belum termuat (cek koneksi internet).'); return; }
+  const doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+  const hari=h.hari, days=Array.from({length:hari},(_,i)=>i+1), bln=MONTHS_ID[h.m].toUpperCase()+' '+h.y;
+  const WARNA={P:[155,187,89],M:[79,129,189],L:[244,204,204],DL:[180,167,214],C:[246,178,107]};
+  const merah=d=>h.merah.has(d)||[0,6].includes(new Date(h.y,h.m-1,d).getDay());
+  const base={theme:'grid',styles:{fontSize:6.5,cellPadding:.7,halign:'center',valign:'middle',textColor:0,lineColor:0,lineWidth:.15},headStyles:{fillColor:255,textColor:0,fontStyle:'bold'},margin:{left:7,right:7,top:14,bottom:8}};
+  const colW=Math.min(7.4,(283-6-36)/hari);
+  const cols={0:{cellWidth:6},1:{cellWidth:36,halign:'left'}}; days.forEach((d,i)=>cols[i+2]={cellWidth:colW});
+  const judul=t=>{doc.setFontSize(11);doc.setTextColor(0);doc.text(t,7,10);};
+  const grid=(rows,extra)=>{
+    const body=[], meta=[]; let no=0;
+    rows.forEach(r=>{
+      if(r.t==='g'){ body.push([{content:r.text,colSpan:hari+2,styles:{halign:'left',fontStyle:'bold',fillColor:[217,217,217]}}]); meta.push(null); return; }
+      const line=[++no,r.nama];
+      if(r.studio){
+        const st={content:r.studio,styles:{fillColor:[165,221,213],fontStyle:'bold'}};
+        if(r.studioDay1) line.push(r.studioDay1,Object.assign({colSpan:hari-1},st)); else line.push(Object.assign({colSpan:hari},st));
+      } else r.kode.forEach(k=>line.push(k));
+      body.push(line); meta.push(r);
+    });
+    (extra||[]).forEach(e=>{body.push([{content:e[0],colSpan:2,styles:{halign:'left',fontStyle:'bold'}}].concat(e[1]));meta.push(null);});
+    doc.autoTable(Object.assign({},base,{startY:13,columnStyles:cols,
+      head:[['No','Nama'].concat(days),['',''].concat(days.map(d=>HARI_3[new Date(h.y,h.m-1,d).getDay()]))],body,
+      didParseCell:c=>{
+        if(c.section==='head'&&c.column.index>1&&merah(c.column.index-1)) c.cell.styles.textColor=[220,0,0];
+        const r=meta[c.row.index];
+        if(c.section==='body'&&r&&c.column.index>1){
+          const v=c.cell.raw, w=v==='S'?(r.tetap?[189,215,238]:[255,217,102]):WARNA[v];
+          if(w) c.cell.styles.fillColor=w;
+          if(v==='L'){c.cell.styles.textColor=[220,0,0];c.cell.styles.fontStyle='bold';}
+        }
+      }}));
+  };
+  const ttd=y=>{
+    if(y>170){ y=170; }
+    const now=new Date(), tgl=now.getDate()+' '+MONTHS_ID[now.getMonth()+1].toUpperCase()+' '+now.getFullYear();
+    doc.setFontSize(8); doc.setTextColor(0);
+    ['Mengetahui, :','KETUA TIM PERENCANA, PENGENDALIAN','DAN PENGEMBANGAN TEKNIK'].forEach((t,i)=>doc.text(t,14,y+i*4));
+    ['ABDUR RAHMAN, S. Si','NIP : 199608092020121004'].forEach((t,i)=>doc.text(t,14,y+28+i*4));
+    ['PALEMBANG, '+tgl,'KETUA TIM TRANSMISI DAN MULTIPLEXING'].forEach((t,i)=>doc.text(t,200,y+i*4));
+    ['AGIL YURENDI','NIP : 199506092020121003'].forEach((t,i)=>doc.text(t,200,y+28+i*4));
+  };
+  const tx=genLayout(h), orang=tx.filter(r=>r.t==='p');
+  const hitung=(r,k)=>r.kode?r.kode.filter(v=>v===k).length:(r.studioDay1===k?1:0);
+  const rekap=r=>{ if(r.studio&&!r.studioDay1) return Array(7).fill('-'); const c=['M','P','S','L','DL','C'].map(k=>hitung(r,k)); return c.concat(c[0]+c[1]+c[2]+c[4]); };
+  const HEAD=['Nama','M','P','S','L','DL','C','Total Kerja','Keterangan'];
+
+  judul('JADWAL DINAS TRANSMISI & MULTIPLEKSING — '+bln);
+  grid(tx); ttd(Math.min(doc.lastAutoTable.finalY+6,170));
+
+  doc.addPage(); judul('REKAP & COUNT SHIFT — '+bln);
+  doc.autoTable(Object.assign({},base,{startY:13,tableWidth:180,styles:Object.assign({},base.styles,{fontSize:7.5,cellPadding:1}),
+    columnStyles:{0:{halign:'left',cellWidth:45},8:{cellWidth:45,halign:'left'}},head:[HEAD],body:orang.map(r=>[r.nama].concat(rekap(r),r.kel||''))}));
+  const yRekap=doc.lastAutoTable.finalY;
+  doc.setPage(2);
+  doc.autoTable(Object.assign({},base,{startY:13,margin:{left:195,right:7},styles:Object.assign({},base.styles,{fontSize:7,cellPadding:.8}),head:[['Tanggal','P','S','M','P+M']],
+    body:days.map(d=>{const n=k=>orang.filter(r=>r.kode?r.kode[d-1]===k:(d===1&&r.studioDay1===k)).length; return [d,n('P'),n('S'),n('M'),n('P')+n('M')];})}));
+  doc.setFontSize(8); ['KET :','P  : DINAS PAGI / SHIFT 1','S  : DINAS SIANG / SHIFT 2','M  : DINAS MALAM / SHIFT 3','L  : LIBUR','DL : DINAS LUAR','C  : CUTI'].forEach((t,i)=>doc.text(t,7,yRekap+7+i*4));
+
+  if(L){
+    doc.addPage(); judul('JADWAL SHIFT LISTRIK — '+bln);
+    const rows=L.rows.map(r=>({t:'p',nama:r.nama,kode:r.kode,studio:r.studio,studioDay1:r.day1,tetap:r.peran==='tetap',kel:r.ket}));
+    const n=(d,k)=>rows.filter(r=>r.kode?r.kode[d-1]===k:(d===1&&r.studioDay1===k)).length;
+    grid(rows,['P','S','M'].map(k=>['Jumlah '+k,days.map(d=>n(d,k))]).concat([['Jumlah P+M',days.map(d=>n(d,'P')+n(d,'M'))]]));
+    doc.autoTable(Object.assign({},base,{startY:doc.lastAutoTable.finalY+5,tableWidth:180,styles:Object.assign({},base.styles,{fontSize:7.5,cellPadding:1}),
+      columnStyles:{0:{halign:'left',cellWidth:45},8:{cellWidth:45,halign:'left'}},head:[HEAD],body:rows.map(r=>[r.nama].concat(rekap(r),r.kel||''))}));
+    ttd(doc.lastAutoTable.finalY+7);
+  }
+  doc.save(`JADWAL_DINAS_${MONTHS_ID[h.m].toUpperCase()}_${h.y}.pdf`);
 }
 
 let curView='home';
@@ -2360,7 +2862,7 @@ function renderAll(){
   if(curView==='staff') renderStaff();
   if(curView==='admin') renderAdmin();
   if(curView==='gen') renderGen();
-  if(curView==='staff') document.getElementById('hdr-sub').textContent=roster().length+' pegawai terdaftar';
+  if(curView==='staff') document.getElementById('hdr-sub').textContent=rosterSemua().length+' pegawai terdaftar';
   if(curView==='admin') document.getElementById('hdr-sub').textContent='Rekap hari kerja & shift per pegawai';
   if(curView==='gen') document.getElementById('hdr-sub').textContent='Generate, periksa, lalu terbitkan ke spreadsheet';
 }
